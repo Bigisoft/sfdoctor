@@ -86,6 +86,7 @@ type Doctor struct {
 	st    state.State
 	ready bool
 	store *store.Store
+	bare  bool // the store was opened only to look: folders may be missing
 	seen  *look
 	views []AddonView // as they were when the job started
 	job   *JobView
@@ -218,7 +219,7 @@ func (o *Doctor) begin() {
 
 func (o *Doctor) openStore() (string, error) {
 	look := o.lookOnly()
-	if o.store == nil {
+	if o.store == nil || (o.bare && !look) {
 		s, err := store.Open(o.d.StoreRoot, !look, o.d.UID)
 		if err != nil {
 			if look {
@@ -226,7 +227,7 @@ func (o *Doctor) openStore() (string, error) {
 			}
 			return "store:" + err.Error(), err
 		}
-		o.store = s
+		o.store, o.bare = s, look
 	}
 	return "", nil
 }

@@ -34,8 +34,9 @@ const (
 	settle     = time.Minute // a file being copied into incoming/ gets this long
 )
 
-// Open checks the folder, and makes it when create is set. It is used only
-// when it is a real folder of uid that nobody else can enter.
+// Open checks the folder, and makes it and what belongs in it when create is
+// set. It is used only when it is a real folder of uid that nobody else can
+// enter.
 func Open(root string, create bool, uid uint32) (*Store, error) {
 	if create {
 		if err := os.Mkdir(root, 0700); err != nil && !errors.Is(err, os.ErrExist) {
@@ -47,10 +48,14 @@ func Open(root string, create bool, uid uint32) (*Store, error) {
 	}
 	for _, d := range []string{"packages", "tmp", "incoming", "aside"} {
 		p := filepath.Join(root, d)
-		if err := os.Mkdir(p, 0700); err != nil && !errors.Is(err, os.ErrExist) {
-			return nil, errors.New("a folder in it cannot be made")
+		if create {
+			if err := os.Mkdir(p, 0700); err != nil && !errors.Is(err, os.ErrExist) {
+				return nil, errors.New("a folder in it cannot be made")
+			}
 		}
-		if st, err := os.Lstat(p); err != nil || !st.IsDir() {
+		if st, err := os.Lstat(p); errors.Is(err, os.ErrNotExist) && !create {
+			continue // nothing is saved there, and nothing will be
+		} else if err != nil || !st.IsDir() {
 			return nil, fmt.Errorf("%s in it is not a folder", d)
 		}
 	}

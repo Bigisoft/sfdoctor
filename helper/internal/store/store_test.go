@@ -89,6 +89,12 @@ func TestOpenRefusesUnsafeFolder(t *testing.T) {
 	if _, err := Open(p, false, uid); err == nil || exists(p) {
 		t.Error("looking only must not make it")
 	}
+	must(t, os.Mkdir(p, 0700))
+	half, err := Open(p, false, uid)
+	if l, _ := os.ReadDir(p); err != nil || len(l) != 0 || half.AsideList("good") != nil {
+		t.Errorf("looking only must not make anything in it: %v %v", l, err)
+	}
+	must(t, os.Remove(p))
 	s, err := Open(p, true, uid)
 	if err != nil {
 		t.Fatal(err)
