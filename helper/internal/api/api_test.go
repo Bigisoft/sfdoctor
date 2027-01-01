@@ -475,6 +475,26 @@ func TestCallRefusesEveryChange(t *testing.T) {
 	}
 }
 
+// Nobody knows whether a call is active: that is like a call.
+func TestUnknownCallStateRefusesEveryChange(t *testing.T) {
+	p := newPhone(t)
+	p.ask("Check")
+	p.sys.call = ""
+	for _, c := range changing[:6] {
+		if c.method != "FetchCopy" {
+			p.refused("unknown_call", c.method, c.args...)
+		}
+	}
+	p.refused("unknown_call", "Restart", "home")
+	p.refused("unknown_call", "Restart", "sound")
+	if p.changes() != 0 {
+		t.Errorf("%v", p.f.Calls)
+	}
+	if r := p.ask("Status"); !r.OK || strings.Join(r.addon("good").Why, " ") != "unknown_call" {
+		t.Errorf("%+v", r)
+	}
+}
+
 func TestSoundRestart(t *testing.T) {
 	p := newPhone(t)
 	p.ask("Check")
@@ -501,7 +521,7 @@ func TestSoundRestartRefusedWhenUnknown(t *testing.T) {
 	p.refused("playback", "Restart", "sound")
 	p.sys.call = ""
 	p.f.On([]string{"pactl", "list", "short", "sinks"}, run.Result{Out: "0\ta\tb\tc\tIDLE\n"})
-	p.refused("unknown_sound", "Restart", "sound")
+	p.refused("unknown_call", "Restart", "sound")
 	if p.changes() != 0 {
 		t.Errorf("%v", p.f.Calls)
 	}

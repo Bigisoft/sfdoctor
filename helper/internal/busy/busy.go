@@ -1,6 +1,7 @@
 // Package busy tells whether this is a bad moment for a change: a call,
 // recording, music, Bluetooth headphones, or something else being installed.
-// What cannot be read counts as busy for everything that touches sound.
+// What cannot be read counts as busy: an unknown call state like a call, for
+// everything, and an unknown sound state for everything that touches sound.
 package busy
 
 import (
@@ -24,6 +25,7 @@ const (
 	Playback       Reason = "playback"
 	BluetoothAudio Reason = "bluetooth_audio"
 	UnknownSound   Reason = "unknown_sound"
+	UnknownCall    Reason = "unknown_call"
 	Installing     Reason = "installing"
 	Updating       Reason = "updating"
 )
@@ -45,19 +47,21 @@ func (p Probe) Now(ctx context.Context) map[Reason]bool {
 	}
 	p.sound(ctx, now)
 	if p.System == nil {
-		now[UnknownSound] = true
+		now[UnknownSound], now[UnknownCall], now[Installing] = true, true, true
 		return now
 	}
 	var state, kind string
 	c := p.P.Call
-	if err := p.System.Call(c.Bus, c.Path, c.Method, &state, &kind); err != nil {
-		now[UnknownSound] = true
+	if err := p.System.Call(c.Bus, c.Path, c.Method, &state, &kind); err != nil || state == "" {
+		now[UnknownCall] = true
 	} else if state != c.Idle {
 		now[Call] = true
 	}
 	// the package manager is asked only when it runs already
 	m := p.P.PackageManager
-	if up, err := p.System.HasOwner(m.Bus); err == nil && up {
+	if up, err := p.System.HasOwner(m.Bus); err != nil {
+		now[Installing] = true
+	} else if up {
 		var jobs []dbus.ObjectPath
 		if err := p.System.Call(m.Bus, m.Path, m.Method, &jobs); err != nil || len(jobs) > 0 {
 			now[Installing] = true
@@ -122,12 +126,13 @@ func (p Probe) sound(ctx context.Context, now map[Reason]bool) {
 	}
 }
 
-// Blocked lists what forbids an action. A call and other installs always do;
+// Blocked lists what forbids an action. A call, or not knowing whether there is
+// one, and other installs always do;
 // rules are the moments the add-on itself names.
 func Blocked(now map[Reason]bool, rules []string, touchesSound bool) []Reason {
 	var l []Reason
-	for _, r := range []Reason{Call, Installing, Updating, Recording, Playback, BluetoothAudio, UnknownSound} {
-		always := r == Call || r == Installing || r == Updating
+	for _, r := range []Reason{Call, UnknownCall, Installing, Updating, Recording, Playback, BluetoothAudio, UnknownSound} {
+		always := r == Call || r == UnknownCall || r == Installing || r == Updating
 		if now[r] && (always || (r == UnknownSound && touchesSound) || slices.Contains(rules, string(r))) {
 			l = append(l, r)
 		}

@@ -8,6 +8,7 @@ cd /repo/helper
 for a in arm64 amd64; do
   GOOS=linux GOARCH=$a CGO_ENABLED=0 go build -trimpath -buildvcs=false -ldflags "-s -w -X main.version=0.0.0" -o $W/sfdoctor-$a .
 done
+CGO_ENABLED=0 go build -trimpath -buildvcs=false -o $W/quietphone ./internal/testbus/quietphone
 cd /repo
 cp data/org.sfdoctor.* data/sfdoctor* data/platform.json app/sfdoctor.desktop app/org.sfdoctor.app.service app/icon.png \
    update/sfupdate-check update/sfdoctor* $W/src/
@@ -33,4 +34,4 @@ for step in apply check restore; do PATH=$W/busybox "$B" sh test/dummy/dummy-app
 [ "$(cat /usr/share/sfdoctor-dummy-target/page.conf)" = "$(printf 'anchor\nend')" ]
 rm -r /usr/share/sfdoctor-dummy-target
 python3 -W ignore::ResourceWarning update/test_sfupdate_check.py
-sh rpm/test-package.sh $W/build/RPMS/x86_64/sfdoctor-*.rpm $W/dummy/RPMS/noarch
+sh rpm/test-package.sh $W/build/RPMS/x86_64/sfdoctor-*.rpm $W/dummy/RPMS/noarch $W/quietphone

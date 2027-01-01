@@ -140,6 +140,7 @@ function offHint(after) {
 function refusal(code, jobName) {
     switch (code) {
     case "call": return qsTr("Not now: a call is active.")
+    case "unknown_call": return qsTr("Not now: I cannot tell whether a call is active.")
     case "recording": return qsTr("Not now: something is recording.")
     case "playback": return qsTr("Not now: music is playing. Pause it first.")
     case "bluetooth_audio": return qsTr("Not now: Bluetooth headphones are connected. Disconnect them first.")

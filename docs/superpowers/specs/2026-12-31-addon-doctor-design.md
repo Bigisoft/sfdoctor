@@ -142,7 +142,7 @@ A package may ship `/usr/share/sfdoctor/addons.d/<package>.json`. It tells the d
 | `checks[].problem`, `unfit` | Plain sentences shown to the user, at most 160 characters. |
 | `checks[].repair` | Commands that put it right, tried in order. When the check still fails afterwards, the add-on is shown as not fitting. |
 | `after` | `""`, `"home"` or `"sound"`: what must restart before the change shows. The doctor never restarts it on its own. |
-| `busy` | Moments at which the action is refused: `recording`, `playback`, `bluetooth_audio`. A phone call refuses every change, always. |
+| `busy` | Moments at which the action is refused: `recording`, `playback`, `bluetooth_audio`. A phone call refuses every change, always, and so does a call state that cannot be read. |
 | `off`, `on` | Commands to run, files to set aside (`aside`: moved into the doctor's store and moved back at Switch on), in addition to the unit handling of 7.2. An add-on with a description but without `off` cannot be switched off here, and its page says so. |
 | `reinstall` | What a reinstall or Go back needs afterwards and when it is refused. |
 | `follows` | `"sound"`: this add-on's user units must be started again after the sound service restarts. |
@@ -237,7 +237,7 @@ Top to bottom, each block only when it applies:
    - When Repair needs a copy that is not there: no button; `No copy of version %1 is saved, so it cannot be installed again from here.` and, for a public add-on, button `Fetch the copy now`.
    - Not fitting: no Repair; `This add-on does not fit Sailfish OS %1. Until a new version of it comes out you can switch it off.` and button `Try again` (small) next to `Switch off`.
    - `gone`: buttons `Install again` and `Forget it`.
-3. Refusals, in place of the action's hint: `Not now: a call is active.` / `Not now: something is recording.` / `Not now: music is playing. Pause it first.` / `Not now: Bluetooth headphones are connected. Disconnect them first.` / `Not now: the phone is installing something else. Try again in a minute.` / `Not now: Add-on doctor is busy with %1.` / `Not now: I cannot tell whether sound is in use.`
+3. Refusals, in place of the action's hint: `Not now: a call is active.` / `Not now: something is recording.` / `Not now: music is playing. Pause it first.` / `Not now: Bluetooth headphones are connected. Disconnect them first.` / `Not now: the phone is installing something else. Try again in a minute.` / `Not now: Add-on doctor is busy with %1.` / `Not now: I cannot tell whether sound is in use.` / `Not now: I cannot tell whether a call is active.`
 4. After a change: check mark, `Repaired.` / `Repaired. One step is left.` / `Switched off.` / `Switched on.` / `Went back to %1.` / `That did not work: %1` (one sentence from the table in section 11).
    - Step home: `Restart the home screen to finish. This closes your open apps. The phone stays on.` Buttons `Restart home screen`, `Later`.
    - Step sound: `Restart the sound to finish. Sound stops for a few seconds. The phone stays on.` Buttons `Restart sound`, `Later`.
@@ -307,7 +307,9 @@ The doctor therefore never puts anything on the phone that was not installed on 
 | A command hangs | `That did not work: a step took too long.` | kills the command's process group after its limit (never `rpm` in the middle of a transaction) |
 | Switch off fails halfway | `That did not work: it is partly switched off.` and both buttons `Switch off` and `Switch on` | records which steps ran; either button completes one direction |
 | A switched-off add-on is active again | line `Switched on again by an update`, button `Switch off again` | nothing by itself |
-| Session bus, sound state or call state cannot be read | `Not now: I cannot tell whether sound is in use.` for anything that touches sound | treats "unknown" as busy for those; other actions go on |
+| Call state cannot be read | `Not now: I cannot tell whether a call is active.` for every change and both restarts (7.3) | treats "unknown" like a call |
+| Package manager cannot be asked | `Not now: the phone is installing something else. Try again in a minute.` for every change | treats "unknown" as installing |
+| Sound state cannot be read | `Not now: I cannot tell whether sound is in use.` for anything that touches sound | treats "unknown" as busy for those; other actions go on |
 | Home screen or sound unit cannot be found | no restart button; `Restart the phone's home screen from Settings > Utilities.` (only if that entry exists; else no hint) | - |
 | Description invalid | `Its description could not be used: %1` | generic checks only |
 | Helper crashes mid-job | at next open: `The last repair was interrupted` | recovery as in section 10 |

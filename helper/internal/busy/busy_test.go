@@ -47,6 +47,19 @@ func (s system) Call(dest, path, method string, out ...interface{}) error {
 	return nil
 }
 
+// deaf gives no answer to the question whether one name is there.
+type deaf struct {
+	system
+	name string
+}
+
+func (d deaf) HasOwner(n string) (bool, error) {
+	if n == d.name {
+		return false, errors.New("no answer")
+	}
+	return d.system.HasOwner(n)
+}
+
 func file(t *testing.T, name string) run.Result {
 	t.Helper()
 	b, err := os.ReadFile("../../testdata/pactl/" + name + ".txt")
@@ -139,9 +152,11 @@ func TestCallState(t *testing.T) {
 	s.answers["call"] = []string{"ringing", "normal"}
 	want(t, "ringing", p, Call)
 	s.answers["call"] = errors.New("no answer")
-	want(t, "no answer", p, UnknownSound)
+	want(t, "no answer", p, UnknownCall)
+	s.answers["call"] = []string{"", ""}
+	want(t, "an empty answer", p, UnknownCall)
 	p.System = nil
-	want(t, "no system bus", p, UnknownSound)
+	want(t, "no system bus", p, UnknownCall, Installing, UnknownSound)
 }
 
 func TestOtherInstalls(t *testing.T) {
@@ -152,6 +167,9 @@ func TestOtherInstalls(t *testing.T) {
 	want(t, "package manager works", p, Installing)
 	s.answers["packages"] = errors.New("no answer")
 	want(t, "package manager does not answer", p, Installing)
+	p.System = deaf{s, "packages"}
+	want(t, "nobody knows whether the package manager is there", p, Installing)
+	p.System = s
 	delete(s.answers, "packages")
 	p.Exists = func(f string) bool { return f == "/marker" }
 	want(t, "system update", p, Updating)
@@ -168,8 +186,10 @@ func TestBluetoothAudio(t *testing.T) {
 }
 
 func TestCallAlwaysBlocks(t *testing.T) {
-	if got := Blocked(map[Reason]bool{Call: true}, nil, false); !reflect.DeepEqual(got, []Reason{Call}) {
-		t.Errorf("%v", got)
+	for _, r := range []Reason{Call, UnknownCall} {
+		if got := Blocked(map[Reason]bool{r: true}, nil, false); !reflect.DeepEqual(got, []Reason{r}) {
+			t.Errorf("%s: %v", r, got)
+		}
 	}
 	got := Blocked(map[Reason]bool{Installing: true, Updating: true, Playback: true, Recording: true}, nil, false)
 	if !reflect.DeepEqual(got, []Reason{Installing, Updating}) {

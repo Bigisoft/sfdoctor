@@ -2,9 +2,11 @@
 # Installs the built package next to a harmless add-on on a throwaway machine
 # (as root, with systemd and a system bus) and drives the real helper over the
 # bus. Usage: rpm/test-package.sh <sfdoctor rpm> <folder with the dummy packages>
+# <the quietphone program, which answers that there is no call>
 set -u
 RPM=$1
 D=$2
+QUIET=$3
 T=/usr/share/sfdoctor-dummy-target/page.conf
 MARK='# sfdoctor-dummy'
 STORE=/home/.sfdoctor
@@ -72,6 +74,25 @@ is 'a["state"] == "fine" and a["name"] == "Dummy" and a["installed"] == "1" and 
 [ "$(stat -c %a /var/lib/sfdoctor/state.json)" = 600 ] || fail "the state can be read"
 su -s /bin/sh nobody -c 'cat /var/lib/sfdoctor/fingerprint' | grep -q 'sfdoctor-dummy-target=1-1@' || fail "the user cannot read the fingerprint"
 rpm -V --nodeps sfdoctor || fail "its own files differ"
+ok
+
+NOW='unknown call state'
+# nobody on this machine can say whether there is a call
+call SwitchOff sfdoctor-dummy
+is 'not r["ok"] and r["error"] == "unknown_call"'
+running || fail "the service does not run"
+cat > /etc/dbus-1/system.d/quietphone.conf <<'EOF'
+<!DOCTYPE busconfig PUBLIC "-//freedesktop//DTD D-BUS Bus Configuration 1.0//EN" "http://www.freedesktop.org/standards/dbus/1.0/busconfig.dtd">
+<busconfig><policy user="root"><allow own="com.nokia.mce"/><allow send_destination="com.nokia.mce"/></policy></busconfig>
+EOF
+systemctl reload dbus
+systemd-run --quiet --unit=quietphone "$QUIET" /usr/share/sfdoctor/platform.json || fail "the stand-in does not start"
+n=0; until gdbus call --system --dest com.nokia.mce --object-path /com/nokia/mce/request \
+    --method com.nokia.mce.request.get_call_state > "$W/last" 2>&1; do
+    n=$((n + 1)); [ $n -lt 20 ] || fail "the stand-in has no answer"; sleep 0.5
+done
+call Status
+is 'a["why"] == []'
 ok
 
 NOW='copy from incoming'
@@ -205,4 +226,4 @@ done
 [ -f /usr/share/sfdoctor/addons.d/sfdoctor-dummy.json ] || fail "it took a file of the dummy"
 rpm -e sfdoctor-dummy sfdoctor-dummy-extra sfdoctor-dummy-target || fail "the dummy cannot be removed"
 ok
-echo "all twelve passed"
+echo "all thirteen passed"

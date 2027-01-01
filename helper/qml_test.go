@@ -221,7 +221,7 @@ func TestCheckedLineGuardsTheClock(t *testing.T) {
 func TestEveryCodeHasASentence(t *testing.T) {
 	src := sources(t, "../app/qml/Texts.js")["../app/qml/Texts.js"]
 	for _, c := range []string{"files", "update", "part", "unit", "unfit", "again", "interrupted", "gone", // reasons
-		"call", "recording", "playback", "bluetooth_audio", "unknown_sound", "installing", "updating", "busy", // refusals
+		"call", "recording", "playback", "bluetooth_audio", "unknown_sound", "unknown_call", "installing", "updating", "busy", // refusals
 		"look-only", "nocopy", "notoffered", "disk", "check",
 		"rpm", "slow", "partly", "stopped", "restart", "offline", "wrong", "space", // outcomes
 		"repair", "off", "on", "back", "fetch", "home", "sound"} {
