@@ -1,0 +1,19 @@
+{
+  "format": 1,
+  "package": "sfbar",
+  "watch": ["lipstick-jolla-home-qt5"],
+  "checks": [
+    {
+      "id": "patch",
+      "kind": "command",
+      "run": ["/usr/sbin/sfbar-apply", "check"],
+      "problem": "The bar is missing from the home screen.",
+      "repair": [["/usr/sbin/sfbar-apply"]],
+      "after": "home",
+      "unfit": "The bar does not fit this home screen version."
+    }
+  ],
+  "off": { "run": [["/usr/sbin/sfbar-apply", "restore"]], "after": "home" },
+  "on": { "run": [["/usr/sbin/sfbar-apply"]], "after": "home" },
+  "reinstall": { "after": "home" }
+}

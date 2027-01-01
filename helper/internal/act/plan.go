@@ -124,7 +124,7 @@ func (e Exec) planOff(ctx context.Context, a addon.Addon, res check.Result) ([]S
 		return nil, ErrNotOffered
 	}
 	var l []Step
-	for _, u := range res.Units {
+	for _, u := range working(a, res) {
 		if u.Enabled || (u.Stays && u.Running()) {
 			l = append(l, Step{Kind: "unit-off", Unit: state.UnitWas{Name: u.Name, User: u.User, Enabled: u.Enabled,
 				Active: u.Running() || (u.Enabled && u.Stays)}})
@@ -147,16 +147,27 @@ func (e Exec) planOff(ctx context.Context, a addon.Addon, res check.Result) ([]S
 	return append(l, Step{Kind: "recheck"}), nil
 }
 
+// working leaves out the two units that look for a newer version of the
+// add-on. Packages in the update registry name them after themselves. That
+// version may be just what somebody waits for who has switched the add-on off,
+// and every update of the package starts the timer again.
+func working(a addon.Addon, res check.Result) []check.Unit {
+	return slices.DeleteFunc(slices.Clone(res.Units), func(u check.Unit) bool {
+		return u.User && (u.Name == a.ID+"-update.timer" || u.Name == a.ID+"-update.service")
+	})
+}
+
 // CanSwitchOff says whether an add-on can be switched off from here: when its
 // description says how, or when there is none and its units are all there is.
 func CanSwitchOff(a addon.Addon, res check.Result) bool {
-	if slices.ContainsFunc(res.Units, func(u check.Unit) bool { return !u.Judged }) {
+	units := working(a, res)
+	if slices.ContainsFunc(units, func(u check.Unit) bool { return !u.Judged }) {
 		return false // how they are now could not be put back later
 	}
 	if a.Desc.Off != nil {
 		return true
 	}
-	return a.Source == desc.None && a.DescError == "" && len(res.Units) > 0
+	return a.Source == desc.None && a.DescError == "" && len(units) > 0
 }
 
 func (e Exec) planOn(a addon.Addon, res check.Result, st *state.AddonState) []Step {

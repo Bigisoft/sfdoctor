@@ -1,0 +1,6 @@
+{
+  "format": 1,
+  "package": "sfpulse",
+  "off": { "run": [["/usr/libexec/sfpulse/sfpulse-settings-page", "restore"]], "after": "" },
+  "on": { "run": [["/usr/libexec/sfpulse/sfpulse-settings-page", "apply"]], "after": "" }
+}

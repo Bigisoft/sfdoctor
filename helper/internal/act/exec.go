@@ -225,7 +225,7 @@ func (e Exec) recheck(ctx context.Context, i Intent, a addon.Addon) string {
 		return "unfit"
 	}
 	if i == Off {
-		if slices.ContainsFunc(r.Units, func(u check.Unit) bool { return u.Stays && u.Running() }) {
+		if slices.ContainsFunc(working(a, r), func(u check.Unit) bool { return u.Stays && u.Running() }) {
 			return "partly"
 		}
 		return ""

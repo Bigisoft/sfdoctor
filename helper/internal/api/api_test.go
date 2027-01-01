@@ -966,3 +966,20 @@ func TestStopWaitsForTheStep(t *testing.T) {
 		t.Error("the next start must find the unfinished job")
 	}
 }
+
+func TestOffStaysOffWithAUnitThatCannotBeDisabled(t *testing.T) {
+	p := newPhone(t) // one that ends by itself and is linked by its package
+	p.f.On([]string{"systemctl", "--user", "show", "good-user.service"},
+		run.Result{Out: "UnitFileState=enabled\nActiveState=inactive\nType=simple\nRestart=no\n"})
+	p.f.Do([]string{"systemctl", "stop"}, func(run.Cmd) run.Result {
+		p.f.On([]string{"systemctl", "show"}, run.Result{Out: stopped})
+		return run.Result{}
+	})
+	p.f.Do([]string{"/usr/bin/good", "restore"}, func(run.Cmd) run.Result {
+		p.f.On([]string{"/usr/bin/good", "check"}, run.Result{Exit: 1})
+		return run.Result{}
+	})
+	if g := p.done("SwitchOff", "good").addon("good"); g.State != "off" {
+		t.Errorf("%+v", g)
+	}
+}

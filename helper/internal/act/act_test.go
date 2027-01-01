@@ -639,3 +639,28 @@ func TestStopNeverKillsAStep(t *testing.T) {
 		t.Errorf("%+v, killed %v", out, s.killed)
 	}
 }
+
+// Each add-on brings a timer that looks for a newer version. It stays on: that
+// version may be just what somebody waits for who has switched the add-on off.
+func TestOffLeavesTheUpdateCheckAlone(t *testing.T) {
+	b := newBench(t)
+	b.f.On([]string{"rpm", "-ql", "good"}, run.Result{Out: "/usr/bin/good\n/usr/lib/systemd/system/good.service\n" +
+		"/usr/lib/systemd/user/good-update.timer\n/usr/lib/systemd/user/good-update.service\n"})
+	b.f.On([]string{"systemctl", "--user", "show"}, run.Result{Out: running})
+	got, err := b.plan(Off)
+	if err != nil || kinds(got) != "unit-off run recheck" || got[0].Unit.Name != "good.service" {
+		t.Errorf("%+v %v", got, err)
+	}
+	b.f.Do([]string{"systemctl", "stop"}, func(run.Cmd) run.Result {
+		b.f.On([]string{"systemctl", "show"}, run.Result{Out: stopped})
+		return run.Result{}
+	})
+	if out := b.e.Do(ctx, Off, b.a, got, b.st); !out.OK {
+		t.Errorf("its timer still runs, and that is fine: %+v", out)
+	}
+	b.a.Desc, b.a.Source = desc.Description{}, desc.None
+	b.f.On([]string{"rpm", "-ql", "good"}, run.Result{Out: "/usr/lib/systemd/user/good-update.timer\n"})
+	if _, err := b.plan(Off); !errors.Is(err, ErrNotOffered) {
+		t.Errorf("nothing but that timer: %v", err)
+	}
+}

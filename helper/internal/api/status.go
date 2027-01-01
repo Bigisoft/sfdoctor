@@ -305,7 +305,7 @@ func backOn(r check.Result, st *state.AddonState) bool {
 	}
 	return slices.ContainsFunc(st.UnitsWere, func(w state.UnitWas) bool {
 		return slices.ContainsFunc(r.Units, func(u check.Unit) bool {
-			return u.Name == w.Name && u.User == w.User && ((w.Enabled && u.Enabled) || (u.Stays && u.Running()))
+			return u.Name == w.Name && u.User == w.User && u.Stays && ((w.Enabled && u.Enabled) || u.Running())
 		})
 	})
 }

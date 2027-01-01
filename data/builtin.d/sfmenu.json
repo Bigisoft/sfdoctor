@@ -1,0 +1,20 @@
+{
+  "format": 1,
+  "package": "sfmenu",
+  "watch": ["jolla-settings-system", "jolla-settings-system-brightness"],
+  "claims": ["/usr/share/jolla-settings/entries/sftorch.json", "/usr/share/jolla-settings/entries/sfeq.json"],
+  "checks": [
+    {
+      "id": "entries",
+      "kind": "command",
+      "run": ["/usr/libexec/sfmenu/sfmenu-apply", "check"],
+      "problem": "The top menu shows the large sliders again.",
+      "repair": [["/usr/libexec/sfmenu/sfmenu-apply", "apply"]],
+      "after": "home",
+      "unfit": "The compact sliders do not fit this version of the top menu."
+    }
+  ],
+  "off": { "run": [["/usr/libexec/sfmenu/sfmenu-apply", "restore"]], "after": "home" },
+  "on": { "run": [["/usr/libexec/sfmenu/sfmenu-apply", "apply"]], "after": "home" },
+  "reinstall": { "after": "" }
+}
