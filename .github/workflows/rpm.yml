@@ -1,0 +1,93 @@
+name: rpm
+
+# Tests the helper and the installed package, then builds the aarch64 RPM. A
+# pushed version tag (v1.2.3) attaches it to that release; a pull request or a
+# manual run only keeps it as a downloadable artifact.
+on:
+  push:
+    tags: ['v*']
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+# the build job only reads the repo; only the small release job below may write
+permissions:
+  contents: read
+
+jobs:
+  rpm:
+    runs-on: ubuntu-24.04   # rpm 4.18 writes v4 packages, which Sailfish's rpm 4.16 reads
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        with:
+          go-version-file: helper/go.mod
+          cache-dependency-path: helper/go.sum
+      - run: sudo apt-get update && sudo apt-get install -y rpm
+      - name: Format, vet and tests
+        run: sh tools/test.sh
+      - name: Tests with the race detector
+        run: sh tools/test.sh race
+      - name: Install and drive the package on a throwaway machine
+        run: sh tools/test.sh package
+      - name: Build the RPM
+        run: |
+          if [ "${GITHUB_REF_TYPE}" = tag ]; then VER="${GITHUB_REF_NAME#v}"; else VER="0.0.0.$(date +%Y%m%d%H%M)"; fi
+          mkdir -p src
+          (cd helper && GOOS=linux GOARCH=arm64 CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X main.version=$VER" -o ../src/sfdoctor .)
+          cp data/org.sfdoctor.* data/sfdoctor* data/platform.json app/sfdoctor.desktop app/org.sfdoctor.app.service app/icon.png \
+            update/sfupdate-check update/sfdoctor* src/
+          cp -r app/qml data/builtin.d src/
+          rpmbuild -bb --target aarch64 \
+            --define "_topdir $PWD/rpmbuild" --define "_sourcedir $PWD/src" \
+            --define "ver $VER" rpm/sfdoctor.spec
+          rpm -qpil rpmbuild/RPMS/aarch64/*.rpm
+      - name: Build the harmless test add-on
+        run: |
+          mkdir -p dummy
+          for v in 1 2 3; do
+            rpmbuild -bb --define "_topdir $PWD/dummy" --define "ver $v" test/dummy/sfdoctor-dummy-target.spec
+          done
+          for v in 1 2; do
+            rpmbuild -bb --define "_topdir $PWD/dummy" --define "_sourcedir $PWD/test/dummy" --define "ver $v" test/dummy/sfdoctor-dummy.spec
+          done
+      - name: Checksums
+        run: |
+          cd rpmbuild/RPMS/aarch64
+          for f in *.rpm; do sha256sum "$f" > "$f.sha256"; done
+          cat *.rpm.sha256
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: rpm
+          path: |
+            rpmbuild/RPMS/aarch64/*.rpm
+            rpmbuild/RPMS/aarch64/*.rpm.sha256
+      # only for trying the doctor out; never attached to a release
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: dummy
+          path: dummy/RPMS/noarch/*.rpm
+
+  release:
+    needs: rpm
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: rpm
+          path: out
+      - name: Attach to the release
+        env:
+          GH_REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 || gh release create "$GITHUB_REF_NAME" --title "Add-on doctor ${GITHUB_REF_NAME#v}" --notes "See the README for what it does and how to install."
+          # no --clobber on purpose: a rerun for a tag whose RPM is already published
+          # must fail, not replace it
+          gh release upload "$GITHUB_REF_NAME" out/*.rpm out/*.rpm.sha256
