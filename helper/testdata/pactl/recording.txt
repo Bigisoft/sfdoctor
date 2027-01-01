@@ -1,0 +1,4 @@
+Source Output #12
+	Driver: protocol-native.c
+	Corked: no
+	Mute: no

@@ -23,8 +23,8 @@ import (
 	"sfdoctor/internal/run"
 )
 
-// Method is one question on the system bus.
-type Method struct {
+// Query is one question on the system bus.
+type Query struct {
 	Bus    string `json:"bus"`
 	Path   string `json:"path"`
 	Method string `json:"method"`
@@ -38,16 +38,16 @@ type Platform struct {
 	UpdateMarker   string   `json:"update_marker"`
 	OSRelease      string   `json:"os_release"`
 	Call           struct {
-		Method
+		Query
 		Idle string `json:"idle"`
 	} `json:"call"`
-	PackageManager Method `json:"package_manager"`
+	PackageManager Query `json:"package_manager"`
 	Bluetooth      struct {
-		Method
+		Query
 		AudioInterface string `json:"audio_interface"`
 	} `json:"bluetooth"`
 	Network struct {
-		Method
+		Query
 		FreeType string   `json:"free_type"`
 		UpStates []string `json:"up_states"`
 	} `json:"network"`

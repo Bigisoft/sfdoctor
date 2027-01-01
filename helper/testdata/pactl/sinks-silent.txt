@@ -1,0 +1,2 @@
+0	sink.primary_output	module-droid-sink.c	s16le 2ch 48000Hz	SUSPENDED
+1	sink.null	module-null-sink.c	s16le 2ch 48000Hz	SUSPENDED
