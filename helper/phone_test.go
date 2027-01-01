@@ -14,7 +14,7 @@ func TestPhoneTrustsOnlyRootsFiles(t *testing.T) {
 	if d.StateDir != "/var/lib/sfdoctor" || d.StoreRoot != "/home/.sfdoctor" || d.LookOnly != "/etc/sfdoctor/look-only" {
 		t.Errorf("%s %s %s", d.StateDir, d.StoreRoot, d.LookOnly)
 	}
-	if d.UIDOf != nil || d.Session == nil || d.Session() != nil {
+	if d.UIDOf != nil || d.Session == nil || d.Session() != nil || d.Withdraw == nil {
 		t.Error("nobody is at this machine")
 	}
 }

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/user"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -38,6 +39,7 @@ type bootDeps struct {
 const (
 	homePause = 5 * time.Second
 	homeTries = 120
+	tellTries = 24
 )
 
 // afterBoot looks whether the system has changed since the last check. Only
@@ -90,10 +92,18 @@ func afterBoot(ctx context.Context, d bootDeps) int {
 			}
 		}
 	}
-	if err := d.Notify(title, "Sailfish OS was updated. Tap to look.", id); err != nil {
-		fmt.Fprintln(os.Stderr, "sfdoctor:", err)
+	// the check has noted the new system: the next start would say nothing
+	for n := 0; ; n++ {
+		err := d.Notify(title, "Sailfish OS was updated. Tap to look.", id)
+		if err == nil {
+			return 0
+		}
+		if n == tellTries || ctx.Err() != nil {
+			fmt.Fprintln(os.Stderr, "sfdoctor:", err)
+			return 0
+		}
+		d.Wait(homePause)
 	}
-	return 0
 }
 
 // bootPhone is the real phone, seen by the user of the session.
@@ -161,11 +171,7 @@ func bootPhone(ctx context.Context) (bootDeps, func(), error) {
 			return os.WriteFile(kept, []byte(strconv.Itoa(int(n))), 0600)
 		},
 		Withdraw: func() error {
-			n := readNotice(kept)
-			if n == 0 {
-				return nil
-			}
-			return errors.Join(notice.Close(session, n), os.Remove(kept))
+			return withdrawNotice(kept, func(n uint32) error { return notice.Close(session, n) })
 		},
 	}, func() { session.Close() }, nil
 }
@@ -175,12 +181,36 @@ func me() *prog.User {
 	return &prog.User{UID: uint32(os.Getuid()), GID: uint32(os.Getgid()), Runtime: fmt.Sprintf("/run/user/%d", os.Getuid())}
 }
 
+// noticeFile does not depend on the environment: withdraw has hardly any.
 func noticeFile() string {
-	dir, err := os.UserCacheDir()
+	u, err := user.LookupId(strconv.Itoa(os.Getuid()))
 	if err != nil {
-		dir = fmt.Sprintf("/run/user/%d", os.Getuid())
+		return filepath.Join(fmt.Sprintf("/run/user/%d", os.Getuid()), self, "notice")
 	}
-	return filepath.Join(dir, self, "notice")
+	return filepath.Join(u.HomeDir, ".cache", self, "notice")
+}
+
+// withdrawNotice takes the notification away whose number is noted in kept.
+func withdrawNotice(kept string, shut func(uint32) error) error {
+	n := readNotice(kept)
+	if n == 0 {
+		return nil
+	}
+	return errors.Join(shut(n), os.Remove(kept))
+}
+
+// withdraw does that for the user it runs as. The helper starts it after a
+// check in the app that has found nothing wrong.
+func withdraw() error {
+	if readNotice(noticeFile()) == 0 {
+		return nil
+	}
+	c, err := dbus.ConnectSessionBus()
+	if err != nil {
+		return err
+	}
+	defer c.Close()
+	return withdrawNotice(noticeFile(), func(n uint32) error { return notice.Close(c, n) })
 }
 
 func readNotice(path string) uint32 {

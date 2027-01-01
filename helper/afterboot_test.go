@@ -3,6 +3,8 @@ package main
 import (
 	"context"
 	"errors"
+	"os"
+	"strings"
 	"testing"
 	"time"
 )
@@ -17,6 +19,7 @@ type night struct {
 	waited          time.Duration
 	title, body, id string
 	notes, gone     int
+	deaf            int // the home screen takes no notification this many times
 }
 
 func (n *night) run() int {
@@ -27,9 +30,17 @@ func (n *night) run() int {
 		HomeActive:      func() (bool, error) { return n.up, nil },
 		Wait:            func(d time.Duration) { n.waits++; n.waited += d },
 		Check:           func() (string, error) { n.checks++; return n.status, n.checkErr },
-		Notify:          func(title, body, id string) error { n.notes++; n.title, n.body, n.id = title, body, id; return nil },
-		Withdraw:        func() error { n.gone++; return nil },
-		Enabled:         func() bool { return !n.off },
+		Notify: func(title, body, id string) error {
+			if n.deaf > 0 {
+				n.deaf--
+				return errors.New("no answer")
+			}
+			n.notes++
+			n.title, n.body, n.id = title, body, id
+			return nil
+		},
+		Withdraw: func() error { n.gone++; return nil },
+		Enabled:  func() bool { return !n.off },
 	})
 }
 
@@ -94,6 +105,51 @@ func TestAfterBootNotifiesMany(t *testing.T) {
 	n.want(t, 1, 1, 0)
 	if n.title != "3 add-ons need repair" || n.id != "" {
 		t.Errorf("%+v", n)
+	}
+}
+
+// The check has already noted the new system: there is no other chance to tell.
+func TestAfterBootTellsAgainWhenNobodyListens(t *testing.T) {
+	n := changed(one)
+	n.deaf = 3
+	n.want(t, 1, 1, 0)
+	if n.waits != 3 {
+		t.Errorf("%d waits", n.waits)
+	}
+	n = changed(one)
+	n.deaf = 1000
+	n.want(t, 1, 0, 0)
+	if n.waited != 2*time.Minute {
+		t.Errorf("it gives up after %s", n.waited)
+	}
+}
+
+// The helper starts "withdraw" as the user with hardly any environment, and it
+// has to find the file the check after an update has written.
+func TestNoticeFileNeedsNoEnvironment(t *testing.T) {
+	want := noticeFile()
+	t.Setenv("HOME", "")
+	t.Setenv("XDG_CACHE_HOME", "")
+	if got := noticeFile(); got != want || !strings.HasSuffix(got, "/.cache/sfdoctor/notice") {
+		t.Errorf("%q, with a full environment %q", got, want)
+	}
+}
+
+func TestWithdrawNotice(t *testing.T) {
+	kept := t.TempDir() + "/notice"
+	var closed []uint32
+	shut := func(n uint32) error { closed = append(closed, n); return nil }
+	if err := withdrawNotice(kept, shut); err != nil || len(closed) != 0 {
+		t.Errorf("there is none: %v %v", err, closed)
+	}
+	if err := os.WriteFile(kept, []byte("7"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := withdrawNotice(kept, shut); err != nil || len(closed) != 1 || closed[0] != 7 {
+		t.Errorf("%v %v", err, closed)
+	}
+	if _, err := os.Stat(kept); err == nil {
+		t.Error("it is still noted")
 	}
 }
 

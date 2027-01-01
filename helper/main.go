@@ -48,12 +48,18 @@ func run(args []string, out io.Writer) int {
 			}
 			defer done()
 			return afterBoot(ctx, d)
+		case "withdraw":
+			if err := withdraw(); err != nil {
+				fmt.Fprintln(os.Stderr, "sfdoctor:", err)
+				return 1
+			}
+			return 0
 		case "leave":
 			leave()
 			return 0 // the package goes either way
 		}
 	}
-	fmt.Fprintln(out, "usage: sfdoctor serve|after-boot|leave|version")
+	fmt.Fprintln(out, "usage: sfdoctor serve|after-boot|withdraw|leave|version")
 	return 2
 }
 

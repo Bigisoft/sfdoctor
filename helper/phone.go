@@ -37,6 +37,11 @@ func phone(system platform.Bus) (api.Deps, error) {
 		LookOnly: "/etc/sfdoctor/look-only", Now: time.Now, BootID: strings.TrimSpace(string(boot)),
 		Cgroup: platform.ReadCgroup, Holders: platform.SocketHolders, SessionBus: sessionBus,
 		Session: func() *prog.User { return atThePhone(r) }}
+	if exe, err := os.Executable(); err == nil {
+		d.Withdraw = func(u *prog.User) { // only the user's own programs can reach it for sure
+			_, _ = r.Run(context.Background(), prog.Cmd{Argv: []string{exe, "withdraw"}, As: u, Timeout: 20 * time.Second})
+		}
+	}
 	p, err := platform.Load(dataDir+"/platform.json", nil)
 	d.Platform, d.Fetch = p, fetch.New(p.DownloadHosts)
 	return d, err
