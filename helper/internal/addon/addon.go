@@ -162,3 +162,21 @@ func safeName(s string) string {
 	r := []rune(strings.TrimSpace(s))
 	return string(r[:min(len(r), 40)])
 }
+
+// Watched picks the installed packages whose update can undo one of the
+// add-ons. They are part of the answer to "did the system change".
+func Watched(l []Addon, all []rpmq.Pkg) []rpmq.Pkg {
+	named := map[string]bool{}
+	for _, a := range l {
+		for _, w := range a.Desc.Watch {
+			named[w] = true
+		}
+	}
+	var got []rpmq.Pkg
+	for _, p := range all {
+		if named[p.Name] {
+			got = append(got, p)
+		}
+	}
+	return got
+}

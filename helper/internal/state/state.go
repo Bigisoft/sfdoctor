@@ -32,7 +32,8 @@ type UnitWas struct {
 // AddonState is what is remembered about one add-on.
 type AddonState struct {
 	Known        bool
-	Name         string // for when it is no longer installed
+	Name         string   // for when it is no longer installed
+	Packages     []string // all that belong to it
 	Off          bool
 	OffPartly    bool
 	UnitsWere    []UnitWas
@@ -52,6 +53,7 @@ type AddonState struct {
 type Entry struct {
 	When          int64
 	Action, Addon string
+	Failed        bool
 }
 
 // Options are the two switches of the settings page.
