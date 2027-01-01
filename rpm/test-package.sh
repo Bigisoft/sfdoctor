@@ -160,6 +160,46 @@ is 'not r["ok"] and r["error"] == "notoffered"'
 [ "$(version sfdoctor-dummy) $(version sfdoctor-dummy-extra)" = "1 1" ] || fail "something was installed"
 ok
 
+NOW='listed twice'
+# what an update and a Go back leave that were cut off: both versions, the
+# one put in last counts
+entries() { rpm -q --qf '%{NAME}-%{VERSION} ' sfdoctor-dummy sfdoctor-dummy-extra; }
+for v in 2 1; do
+    sleep 1 # the database counts in seconds
+    rpm -i --force "$D"/sfdoctor-dummy-$v-1.noarch.rpm "$D"/sfdoctor-dummy-extra-$v-1.noarch.rpm
+    [ "$(entries | wc -w)" = 4 ] || fail "not twice: $(entries)"
+    cp "$D"/sfdoctor-dummy-$v-1.noarch.rpm "$D"/sfdoctor-dummy-extra-$v-1.noarch.rpm $STORE/incoming/
+    call Check
+    is "a['reason'] == 'files' and a['installed'] == '$v' and a['can']['repair']"
+    change Repair sfdoctor-dummy
+    is "r['result']['ok'] and a['state'] in ('fine', 'step') and a['installed'] == '$v'"
+    [ "$(entries)" = "sfdoctor-dummy-$v sfdoctor-dummy-extra-$v " ] || fail "$(entries)"
+done
+ok
+
+NOW='repair while the doctor is updated'
+echo broken > /usr/share/sfdoctor-dummy/a
+call Check
+start=$(date +%s)
+rpm -U --nodeps --replacepkgs "$D"/sfdoctor-dummy-wait-1-1.noarch.rpm "$RPM" > "$W/update" 2>&1 &
+sleep 3
+call Repair sfdoctor-dummy
+is 'r["ok"]'
+n=0
+while call Status; python3 -c 'import json,sys; sys.exit(0 if json.load(open(sys.argv[1]))["job"] else 1)' "$W/last"; do
+    n=$((n + 1)); [ $n -lt 10 ] || fail "the repair waits for the other installation"; sleep 0.5
+done
+is 'r["result"]["code"] == "installing" and a["reason"] == "files" and a["can"]["repair"]'
+wait $! || { cat "$W/update"; fail "the update does not work"; }
+took=$(($(date +%s) - start))
+[ $took -ge 10 ] && [ $took -lt 60 ] || fail "the update took $took seconds"
+call Status
+is 'not r["job"] and a["state"] == "problem" and a["can"]["repair"]'
+change Repair sfdoctor-dummy
+is 'r["result"]["ok"] and a["state"] in ("fine", "step")'
+rpm -e sfdoctor-dummy-wait
+ok
+
 NOW=stranger
 for m in Status Check 'SwitchOff sfdoctor-dummy'; do
     su -s /bin/sh nobody -c "gdbus call --system --dest org.sfdoctor --object-path /org/sfdoctor --method org.sfdoctor.$m" > "$W/last" 2>&1
@@ -226,4 +266,4 @@ done
 [ -f /usr/share/sfdoctor/addons.d/sfdoctor-dummy.json ] || fail "it took a file of the dummy"
 rpm -e sfdoctor-dummy sfdoctor-dummy-extra sfdoctor-dummy-target || fail "the dummy cannot be removed"
 ok
-echo "all thirteen passed"
+echo "all fifteen passed"

@@ -97,8 +97,12 @@ func (e Exec) planRepair(a addon.Addon, res check.Result, st *state.AddonState) 
 		if !store.Installed(a.Members, st.Current) {
 			return nil, ErrNoCopy
 		}
+		mode := rpmq.Reinstall
+		if slices.ContainsFunc(res.Problems, func(p check.Problem) bool { return p.Code == "twice" }) {
+			mode = rpmq.Settle
+		}
 		var err error
-		if l, err = e.install(a, rpmq.Reinstall, st.Current); err != nil {
+		if l, err = e.install(a, mode, st.Current); err != nil {
 			return nil, err
 		}
 	}

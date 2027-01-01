@@ -717,6 +717,22 @@ func TestLookOnlyRefusesChanges(t *testing.T) {
 	}
 }
 
+func TestLookOnlyMakesNothingInTheStore(t *testing.T) {
+	p := newPhone(t)
+	p.write(p.d.LookOnly, "")
+	must(t, os.Mkdir(p.d.StoreRoot, 0700))
+	p.ask("Check")
+	if l, _ := os.ReadDir(p.d.StoreRoot); len(l) != 0 {
+		t.Errorf("%v", l)
+	}
+	must(t, os.Remove(p.d.LookOnly)) // the helper still runs
+	p.ask("Check")
+	p.incoming("good-1-1.noarch")
+	if g := p.ask("Check").addon("good"); g.Copy != "saved" {
+		t.Errorf("%+v", g)
+	}
+}
+
 func TestFetchesMissingCopiesOnWifiOnly(t *testing.T) {
 	p := newPhone(t)
 	p.ask("Check")
@@ -835,6 +851,19 @@ func TestNoAnswerFromThePackageDatabase(t *testing.T) {
 	if _, err := os.Stat(p.d.StateDir + "/fingerprint"); err == nil {
 		t.Error("a check that did not work counts as done")
 	}
+}
+
+func TestHalfAPackageListIsNoAnswer(t *testing.T) {
+	p := newPhone(t)
+	p.ask("Check")
+	p.f.On([]string{"rpm", "-qa"}, run.Result{Exit: 1, Out: "other|3|1|noarch|other-3.src.rpm|oo|o|5\n"})
+	if r := p.ask("Check"); r.OK || r.Error != "check" {
+		t.Errorf("%+v", r)
+	}
+	if r := p.ask("Status"); r.addon("good").State != "fine" {
+		t.Errorf("%+v", r.addon("good"))
+	}
+	p.refused("check", "Forget", "good")
 }
 
 func TestStatusOrderAndCounts(t *testing.T) {

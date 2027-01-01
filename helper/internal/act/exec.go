@@ -25,8 +25,9 @@ type Exec struct {
 }
 
 // Outcome is how it ended. Code is "" when fine, else "rpm", "unfit", "slow",
-// "partly", "nocopy", "disk" (nothing was changed) or "stopped" (the helper
-// has to end; the job file stays and tells the next one).
+// "partly", "nocopy", "installing" (something else is), "disk" (nothing was
+// changed) or "stopped" (the helper has to end; the job file stays and tells
+// the next one).
 type Outcome struct {
 	OK    bool
 	Code  string
@@ -153,6 +154,9 @@ func (e Exec) step(ctx context.Context, i Intent, a addon.Addon, s Step) string 
 			return "nocopy"
 		}
 		r, err := e.Q.Install(ctx, files, s.Mode, s.Kind == "test-install")
+		if err == nil && r.Exit != 0 && strings.Contains(r.Out, "create transaction lock") {
+			return "installing" // rpm does not wait for another one, and this one never began
+		}
 		return code(r, err, "rpm")
 	case "run":
 		if err := check.CommandOK(ctx, s.Argv, a, e.Env); err != nil {
@@ -220,6 +224,17 @@ func (e Exec) systemctl(ctx context.Context, u state.UnitWas, wanted map[string]
 }
 
 func (e Exec) recheck(ctx context.Context, i Intent, a addon.Addon) string {
+	if a.Twice { // as it was when the change began
+		var names []string
+		for _, p := range a.Members {
+			names = append(names, p.Name)
+		}
+		now, err := e.Q.Installed(ctx, names...)
+		if err != nil {
+			return "unfit"
+		}
+		a.Twice = slices.ContainsFunc(names, func(n string) bool { return len(now[n]) > 1 })
+	}
 	r := check.Evaluate(ctx, a, e.All, e.Env)
 	if r.Failed {
 		return "unfit"

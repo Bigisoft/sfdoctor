@@ -157,6 +157,21 @@ func TestOwnerAndFiles(t *testing.T) {
 	}
 }
 
+// A list that breaks off is no list: what is missing from it is not gone.
+func TestAllNeedsTheWholeList(t *testing.T) {
+	line := "a|1|1|noarch|a.src.rpm|h|h|5\n"
+	for _, c := range []struct {
+		r  run.Result
+		ok bool
+	}{{run.Result{Out: line}, true}, {run.Result{Exit: 1, Out: line}, false}, {run.Result{Exit: -1, Out: line}, false}, {run.Result{}, false}} {
+		f := &run.Fake{}
+		f.On([]string{"rpm", "-qa"}, c.r)
+		if l, err := (Q{f}).All(ctx); (err == nil) != c.ok || (len(l) == 1) != c.ok {
+			t.Errorf("%+v: %v %v", c.r, l, err)
+		}
+	}
+}
+
 func TestInstallArguments(t *testing.T) {
 	files := []string{"/s/a.rpm", "/s/b.rpm"}
 	for _, c := range []struct {
@@ -168,6 +183,8 @@ func TestInstallArguments(t *testing.T) {
 		{GoBack, true, "rpm -U --oldpackage --test /s/a.rpm /s/b.rpm"},
 		{Reinstall, false, "rpm -U --replacepkgs /s/a.rpm /s/b.rpm"},
 		{Fresh, false, "rpm -U /s/a.rpm /s/b.rpm"},
+		{Settle, false, "rpm -U --replacepkgs --oldpackage /s/a.rpm /s/b.rpm"},
+		{Settle, true, "rpm -U --replacepkgs --oldpackage --test /s/a.rpm /s/b.rpm"},
 	} {
 		f := &run.Fake{}
 		f.On([]string{"rpm"}, run.Result{})

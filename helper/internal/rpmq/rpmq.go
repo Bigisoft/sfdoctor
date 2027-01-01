@@ -1,4 +1,4 @@
-// Package rpmq asks the phone's package database and builds the three kinds of
+// Package rpmq asks the phone's package database and builds the four kinds of
 // install call the doctor makes.
 package rpmq
 
@@ -111,8 +111,8 @@ func (q Q) All(ctx context.Context) ([]Pkg, error) {
 		return nil, err
 	}
 	l := parse(r.Out)
-	if len(l) == 0 {
-		return nil, fmt.Errorf("the package database gave no list (status %d)", r.Exit)
+	if r.Exit != 0 || len(l) == 0 { // one that broke off would make the rest look uninstalled
+		return nil, fmt.Errorf("the package database gave no whole list (status %d)", r.Exit)
 	}
 	return l, nil
 }
@@ -191,6 +191,7 @@ const (
 	Reinstall Mode = iota // the version that is there, once more
 	GoBack                // an older version over a newer one
 	Fresh                 // a package that is not there
+	Settle                // the version that counts, when the database has two
 )
 
 // Install gives package files to rpm in one transaction. Nothing is forced:
@@ -210,6 +211,9 @@ func (q Q) Install(ctx context.Context, files []string, m Mode, testOnly bool) (
 		c.Argv = append(c.Argv, "--replacepkgs")
 	case GoBack:
 		c.Argv = append(c.Argv, "--oldpackage")
+	case Settle:
+		// the other entry can be a newer one, which rpm would not replace
+		c.Argv = append(c.Argv, "--replacepkgs", "--oldpackage")
 	}
 	if testOnly {
 		c.Argv, c.Timeout = append(c.Argv, "--test"), limit

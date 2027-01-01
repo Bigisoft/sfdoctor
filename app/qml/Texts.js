@@ -176,6 +176,7 @@ function result(r, step, version) {
     case "slow": return qsTr("That did not work: a step took too long.")
     case "partly": return qsTr("That did not work: it is partly switched off.")
     case "stopped": return qsTr("That did not work: it was interrupted.")
+    case "installing": return refusal(r.code, "")
     case "restart": return qsTr("That did not work: it could not be restarted.")
     case "offline": return qsTr("That did not work: GitHub cannot be reached.")
     case "wrong": return qsTr("The package on GitHub is not the one installed here, so no copy was saved.")

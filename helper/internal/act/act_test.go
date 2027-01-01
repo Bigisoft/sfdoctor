@@ -156,7 +156,12 @@ func TestPlanRepairOrder(t *testing.T) {
 			t.Errorf("%+v: %s %v", c.p, kinds(got), err)
 		}
 	}
-	got, _ := b.plan(Repair, badFile)
+	// the entry to keep can be the older one, after a Go back that was cut off
+	got, _ := b.plan(Repair, badFile, check.Problem{Code: "twice"})
+	if got[0].Mode != rpmq.Settle || got[1].Mode != rpmq.Settle {
+		t.Errorf("listed twice: %+v", got)
+	}
+	got, _ = b.plan(Repair, badFile)
 	if len(got[1].Files) != 2 || got[1].Mode != rpmq.Reinstall {
 		t.Errorf("all packages in one go: %+v", got[1])
 	}
@@ -371,6 +376,25 @@ func TestDoRepairs(t *testing.T) {
 	}
 }
 
+func TestDoRepairsATwiceListedPackage(t *testing.T) {
+	b := newBench(t)
+	b.a.Twice = true
+	b.st.Current = b.copies("good-1-1.noarch", "good-extra-1-1.noarch")
+	entry := func(name, version string) string { return name + "|" + version + "|1|noarch|good.src.rpm|h|h|5\n" }
+	b.f.On([]string{"rpm", "-q"}, run.Result{Out: entry("good", "1") + entry("good-extra", "1")})
+	if out := b.do(Repair, check.Problem{Code: "twice"}); !out.OK || b.st.Unfit != "" {
+		t.Errorf("once again: %+v %+v", out, b.st)
+	}
+	b.f.On([]string{"rpm", "-q"}, run.Result{Out: entry("good", "1") + entry("good", "2") + entry("good-extra", "1")})
+	if out := b.do(Repair, check.Problem{Code: "twice"}); out.OK {
+		t.Errorf("still twice: %+v", out)
+	}
+	b.f.On([]string{"rpm", "-q"}, run.Result{TimedOut: true})
+	if out := b.do(Repair, check.Problem{Code: "twice"}); out.OK {
+		t.Errorf("no answer: %+v", out)
+	}
+}
+
 func TestDoStopsAtFailedTestInstall(t *testing.T) {
 	b := newBench(t)
 	b.st.Current = b.copies("good-1-1.noarch", "good-extra-1-1.noarch")
@@ -380,6 +404,16 @@ func TestDoStopsAtFailedTestInstall(t *testing.T) {
 	}
 	if u := b.asked("rpm", "-U"); len(u) != 1 || len(b.asked("/usr/bin/good", "fix")) != 0 {
 		t.Errorf("it went on: %v", u)
+	}
+}
+
+// Another installation holds the lock: that says nothing about the package.
+func TestDoTellsAnotherInstallation(t *testing.T) {
+	b := newBench(t)
+	b.st.Current = b.copies("good-1-1.noarch", "good-extra-1-1.noarch")
+	b.f.On([]string{"rpm", "-U"}, run.Result{Exit: 255, Out: "error: can't create transaction lock on /var/lib/rpm/.rpm.lock (Resource temporarily unavailable)\n"})
+	if out := b.do(Repair, badFile); out.Code != "installing" || b.st.Unfit != "" {
+		t.Errorf("%+v %+v", out, b.st)
 	}
 }
 

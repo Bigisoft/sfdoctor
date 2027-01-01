@@ -303,6 +303,7 @@ The doctor therefore never puts anything on the phone that was not installed on 
 | Asset missing, digest wrong, not the installed package | `The package on GitHub is not the one installed here, so no copy was saved.` | deletes the download; no retry for this version |
 | Not enough space | `Not enough free space to save a copy (%1 MB needed).` | nothing |
 | `rpm` refuses (dependency, conflict) | `That did not work: the package could not be installed on this Sailfish version.` | state unchanged; add-on shown as not fitting |
+| `rpm` finds the database locked by another installation | `Not now: the phone is installing something else. Try again in a minute.` | nothing was changed; the add-on is not marked as not fitting |
 | A repair command fails or the check still fails | `That did not work: it does not fit this Sailfish version.` | remembers "unfit for <version>" until the fingerprint or the add-on's version changes |
 | A command hangs | `That did not work: a step took too long.` | kills the command's process group after its limit (never `rpm` in the middle of a transaction) |
 | Switch off fails halfway | `That did not work: it is partly switched off.` and both buttons `Switch off` and `Switch on` | records which steps ran; either button completes one direction |

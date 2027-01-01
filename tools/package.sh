@@ -18,6 +18,7 @@ for a in aarch64:arm64 x86_64:amd64; do
   rpmbuild -bb --quiet --target ${a%:*} --define "_topdir $W/build" --define "_sourcedir $W/src" rpm/sfdoctor.spec
 done
 rpmbuild -bb --quiet --define "_topdir $W/dummy" test/dummy/sfdoctor-dummy-sh.spec
+rpmbuild -bb --quiet --define "_topdir $W/dummy" test/dummy/sfdoctor-dummy-wait.spec
 for v in 1 2 3; do
   rpmbuild -bb --quiet --define "_topdir $W/dummy" --define "ver $v" test/dummy/sfdoctor-dummy-target.spec
 done
