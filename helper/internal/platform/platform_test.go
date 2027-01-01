@@ -19,19 +19,45 @@ import (
 const passwd = "root:x:0:0:root:/root:/bin/sh\ndefaultuser:x:100000:100000::/home/defaultuser:/bin/sh\nguest:x:100001:100001::/home/guest:/bin/sh\n"
 
 func TestSessionUserPicksSeat0Only(t *testing.T) {
-	u, err := SessionUser("  c1 100000 defaultuser seat0 tty1\n c2 100001 guest\n c4 100000 defaultuser seat0 tty2\n 3 0 root seat0\n", passwd)
+	u, err := SessionUser("  c1 100000 defaultuser seat0 tty1\n c2 100001 guest\n c4 100000 defaultuser seat0 tty2\n 3 0 root seat0\n", passwd, 100000)
 	if err != nil || *u != (run.User{UID: 100000, GID: 100000, Name: "defaultuser", Runtime: "/run/user/100000"}) {
 		t.Errorf("%+v %v", u, err)
 	}
 	for _, out := range []string{"", "c1 100000 defaultuser\n", "c1 1000 somebody seat0\n", "c1 100005 unknown seat0\n", "c1 100000 other seat0\n"} {
-		if u, err := SessionUser(out, passwd); err == nil {
+		if u, err := SessionUser(out, passwd, 100000); err == nil {
 			t.Errorf("%q gave %+v", out, u)
 		}
 	}
 }
 
+func TestFirstUser(t *testing.T) {
+	older := "nemo:x:1000:1000::/home/nemo:/bin/sh\n"
+	if u, err := SessionUser("c1 1000 nemo seat0\n", older, 1000); err != nil || u.UID != 1000 {
+		t.Errorf("%+v %v", u, err)
+	}
+	if u, err := SessionUser("c1 999 nemo seat0\n", "nemo:x:999:999::/:/bin/sh\n", 1000); err == nil {
+		t.Errorf("a system user: %+v", u)
+	}
+	for text, want := range map[string]uint32{
+		"# x\nUID_MIN\t\t 100000\nUID_MAX 200000\n": 100000,
+		"UID_MIN 1000\n":        1000,
+		"#UID_MIN 1000\n":       100000, // not said
+		"SYS_UID_MIN 1000\n":    100000,
+		"":                      100000,
+		"UID_MIN 0\n":           100000, // never root and the system's own users
+		"UID_MIN 999\n":         100000,
+		"UID_MIN x\n":           100000,
+		"UID_MIN -5\n":          100000,
+		"UID_MIN 99999999999\n": 100000,
+	} {
+		if got := FirstUser(text); got != want {
+			t.Errorf("%q: %d, want %d", text, got, want)
+		}
+	}
+}
+
 func TestSessionUserRefusesTwo(t *testing.T) {
-	if u, err := SessionUser("c1 100000 defaultuser seat0\nc2 100001 guest seat0\n", passwd); err == nil {
+	if u, err := SessionUser("c1 100000 defaultuser seat0\nc2 100001 guest seat0\n", passwd, 100000); err == nil {
 		t.Errorf("%+v", u)
 	}
 }

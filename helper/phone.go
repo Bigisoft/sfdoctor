@@ -52,7 +52,8 @@ func atThePhone(r prog.Runner) *prog.User {
 	if err != nil {
 		return nil
 	}
-	u, err := platform.SessionUser(out.Out, string(passwd))
+	defs, _ := os.ReadFile("/etc/login.defs")
+	u, err := platform.SessionUser(out.Out, string(passwd), platform.FirstUser(string(defs)))
 	if err != nil {
 		return nil
 	}

@@ -132,10 +132,30 @@ func (c Conn) Call(dest, path, method string, out ...interface{}) error {
 	return c.ask(c.C.Object(dest, dbus.ObjectPath(path)), method, nil, out...)
 }
 
+// usualFirst is where the ids of normal users start on the phones known so far.
+const usualFirst = 100000
+
+// FirstUser reads from the text of /etc/login.defs where the ids of normal
+// users start. Without a usable line the usual value counts: at worst nobody
+// is then at the phone, but never one of the system's own users.
+func FirstUser(loginDefs string) uint32 {
+	for _, l := range strings.Split(loginDefs, "\n") {
+		f := strings.Fields(l)
+		if len(f) < 2 || f[0] != "UID_MIN" {
+			continue
+		}
+		if n, err := strconv.ParseUint(f[1], 10, 32); err == nil && n >= 1000 {
+			return uint32(n)
+		}
+	}
+	return usualFirst
+}
+
 // SessionUser finds the person in front of the phone in the output of
 // "loginctl list-sessions --no-legend" and /etc/passwd. It has to be exactly
-// one normal user with a session on the phone's own screen.
-func SessionUser(loginctlOut, passwd string) (*run.User, error) {
+// one normal user, with an id from first on and a session on the phone's own
+// screen.
+func SessionUser(loginctlOut, passwd string, first uint32) (*run.User, error) {
 	var u *run.User
 	for _, l := range strings.Split(loginctlOut, "\n") {
 		f := strings.Fields(l)
@@ -143,7 +163,7 @@ func SessionUser(loginctlOut, passwd string) (*run.User, error) {
 			continue
 		}
 		id, err := strconv.ParseUint(f[1], 10, 32)
-		if err != nil || id < 100000 {
+		if err != nil || uint32(id) < first {
 			continue
 		}
 		if u != nil && (u.UID != uint32(id) || u.Name != f[2]) {
