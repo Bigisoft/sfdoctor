@@ -44,6 +44,9 @@ const (
 	defaultMaxOut  = 8192
 )
 
+// grace is how long a program that is told to end may take for it.
+var grace = 10 * time.Second
+
 // Result is what a program left. Out holds its output and its errors.
 type Result struct {
 	Exit     int
@@ -129,7 +132,15 @@ func (system) Run(ctx context.Context, c Cmd) (Result, error) {
 			r.TimedOut = true
 		}
 		if r.TimedOut {
-			_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+			// rpm frees the locks of its database when it is asked to end
+			_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGTERM)
+			more := time.NewTimer(grace)
+			defer more.Stop()
+			select {
+			case <-done:
+			case <-more.C:
+			}
+			_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) // also what it has started
 			<-done
 		}
 	}

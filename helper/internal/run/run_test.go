@@ -101,6 +101,27 @@ func TestRunKillsGroupOnTimeout(t *testing.T) {
 	}
 }
 
+// A program that is stopped may put its things in order first: rpm frees the
+// locks of its database.
+func TestRunAsksBeforeItKills(t *testing.T) {
+	dir := t.TempDir()
+	r, err := New().Run(context.Background(), Cmd{
+		Argv:    []string{"/bin/sh", "-c", `trap 'echo clean > "$1"; exit 0' TERM; sleep 30 & wait`, "sh", dir + "/mark"},
+		Timeout: 200 * time.Millisecond})
+	if b, _ := os.ReadFile(dir + "/mark"); err != nil || !r.TimedOut || string(b) != "clean\n" {
+		t.Errorf("%+v %v %q", r, err, b)
+	}
+	old := grace
+	defer func() { grace = old }()
+	grace = 300 * time.Millisecond
+	start := time.Now()
+	r, err = New().Run(context.Background(), Cmd{Argv: []string{"/bin/sh", "-c", `trap '' TERM; echo on; sleep 30; sleep 30`},
+		Timeout: 200 * time.Millisecond})
+	if took := time.Since(start); err != nil || !r.TimedOut || took < 450*time.Millisecond || took > 3*time.Second {
+		t.Errorf("one that does not listen: %+v %v after %v", r, err, took)
+	}
+}
+
 func TestRunWithoutLimitIsNeverKilled(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
