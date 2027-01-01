@@ -1,0 +1,208 @@
+#!/bin/sh
+# Installs the built package next to a harmless add-on on a throwaway machine
+# (as root, with systemd and a system bus) and drives the real helper over the
+# bus. Usage: rpm/test-package.sh <sfdoctor rpm> <folder with the dummy packages>
+set -u
+RPM=$1
+D=$2
+T=/usr/share/sfdoctor-dummy-target/page.conf
+MARK='# sfdoctor-dummy'
+STORE=/home/.sfdoctor
+W=$(mktemp -d)
+trap 'rm -rf "$W" /run/sfdoctor-dummy-slow' EXIT
+[ ! -e /usr/share/jolla-settings ] || { echo "this looks like a phone: not run"; exit 1; }
+
+fail() { echo "FAILED: $NOW: $*"; cat "$W/last" 2>/dev/null; echo; systemctl status sfdoctor --no-pager 2>&1 | tail -15; exit 1; }
+ok() { echo "ok: $NOW"; }
+
+# one call of the helper; its answer goes to $W/last
+call() {
+    gdbus call --system --timeout 120 --dest org.sfdoctor --object-path /org/sfdoctor --method "org.sfdoctor.$@" > "$W/raw" 2>&1 ||
+        { cat "$W/raw"; fail "$1 has no answer"; }
+    python3 - "$W/raw" > "$W/last" <<'EOF' || fail "$1 has an odd answer"
+import ast, json, sys
+print(json.dumps(json.loads(ast.literal_eval(open(sys.argv[1]).read())[0])))
+EOF
+}
+# is WHAT: a Python expression about the last answer; a is the dummy
+is() {
+    python3 - "$W/last" "$1" <<'EOF' || fail "not true: $1"
+import json, sys
+r = json.load(open(sys.argv[1]))
+a = next((x for x in r.get("addons") or [] if x["id"] == "sfdoctor-dummy"), None)
+sys.exit(0 if eval(sys.argv[2]) else 1)
+EOF
+}
+# a change, until it has ended
+change() {
+    call "$@"
+    is 'r["ok"]'
+    n=0
+    while :; do
+        call Status
+        python3 -c 'import json,sys; sys.exit(1 if json.load(open(sys.argv[1]))["job"] else 0)' "$W/last" && break
+        n=$((n + 1)); [ $n -lt 120 ] || fail "$1 does not end"
+        sleep 0.5
+    done
+}
+marked() { grep -qxF "$MARK" $T; }
+running() { systemctl is-active --quiet sfdoctor-dummy && systemctl is-enabled --quiet sfdoctor-dummy; }
+version() { rpm -q --qf '%{VERSION}' "$1"; }
+
+NOW=fine
+# Debian's rpm warns on each call that this is not its own way to install
+quiet() { ! grep -v '^rpm: ' "$1"; }
+rpm -q --whatprovides /bin/sh >/dev/null 2>&1 || rpm -i "$D"/sfdoctor-dummy-sh-1-1.noarch.rpm
+rpm -i "$D"/sfdoctor-dummy-target-1-1.noarch.rpm "$D"/sfdoctor-dummy-1-1.noarch.rpm "$D"/sfdoctor-dummy-extra-1-1.noarch.rpm || fail "the dummy does not install"
+# the phone's own packages that it needs are not on this machine
+rpm -i --nodeps "$RPM" > "$W/install" 2>&1 || { cat "$W/install"; fail "it does not install"; }
+quiet "$W/install" || { fail "the install says something"; }
+marked || fail "the dummy is not in place"
+! systemctl is-active --quiet sfdoctor || fail "the helper runs although nobody asked"
+[ ! -e $STORE ] || fail "the install made the store"
+# a description: one for files and the service, one for the line
+n=0; until gdbus call --system --dest org.freedesktop.DBus --object-path /org/freedesktop/DBus \
+    --method org.freedesktop.DBus.ListActivatableNames | grep -q org.sfdoctor; do
+    n=$((n + 1)); [ $n -lt 20 ] || fail "the bus does not know the helper"; sleep 0.5
+done
+call Check
+is 'r["ok"] and r["count"] == 1 and r["problems"] == 0 and r["doctor"] == ""'
+is 'a["state"] == "fine" and a["name"] == "Dummy" and a["installed"] == "1" and a["can"]["off"] and a["copy"] == "none"'
+[ "$(stat -c '%a %U' $STORE)" = "700 root" ] || fail "the store is open"
+[ "$(stat -c %a /var/lib/sfdoctor/state.json)" = 600 ] || fail "the state can be read"
+su -s /bin/sh nobody -c 'cat /var/lib/sfdoctor/fingerprint' | grep -q 'sfdoctor-dummy-target=1-1@' || fail "the user cannot read the fingerprint"
+rpm -V --nodeps sfdoctor || fail "its own files differ"
+ok
+
+NOW='copy from incoming'
+cp "$D"/sfdoctor-dummy-1-1.noarch.rpm "$D"/sfdoctor-dummy-extra-1-1.noarch.rpm "$D"/sfdoctor-dummy-target-2-1.noarch.rpm $STORE/incoming/
+call Check
+is 'a["copy"] == "saved" and r["stored"] > 0'
+[ -z "$(ls $STORE/incoming)" ] || fail "incoming is not empty"
+[ "$(find $STORE/packages -type f | wc -l)" = 2 ] || fail "not two files"
+ok
+
+NOW=damage
+echo broken > /usr/share/sfdoctor-dummy/a
+call Check
+is 'a["state"] == "problem" and a["reason"] == "files" and a["files"] == ["a"] and a["can"]["repair"]'
+change Repair sfdoctor-dummy
+is 'r["result"]["ok"] and a["state"] == "fine"'
+[ -z "$(rpm -V --nodeps sfdoctor-dummy)" ] || fail "rpm finds differences"
+ok
+
+NOW='trigger undone'
+rpm -U --replacepkgs "$D"/sfdoctor-dummy-target-1-1.noarch.rpm || fail "the target does not install"
+marked || fail "the trigger did not run"
+sleep 1; rpm -U "$D"/sfdoctor-dummy-target-2-1.noarch.rpm || fail "the newer target does not install"
+sed -i "/^$MARK\$/d" $T
+call Check
+is 'r["why"] == "update" and a["reason"] == "update" and a["text"] == "The line is missing."'
+change Repair sfdoctor-dummy
+is 'r["result"]["ok"] and a["state"] == "step" and a["step"] == "home" and r["steps"] == 1'
+marked || fail "the line is not back"
+ok
+
+NOW='switch off and on'
+change SwitchOff sfdoctor-dummy
+is 'r["result"]["ok"] and a["state"] == "off" and a["can"]["on"] and r["problems"] == 0'
+[ "$(cat $T)" = "$(printf 'version 2\nanchor\nend')" ] || fail "the file is not the original"
+! systemctl is-active --quiet sfdoctor-dummy || fail "the service runs"
+! systemctl is-enabled --quiet sfdoctor-dummy || fail "the service starts with the phone"
+sleep 1; rpm -U --replacepkgs "$D"/sfdoctor-dummy-target-2-1.noarch.rpm
+call Check
+is 'a["state"] == "problem" and a["reason"] == "again" and a["can"]["off"]'
+change SwitchOn sfdoctor-dummy
+is 'r["result"]["ok"] and a["state"] in ("step", "fine")'
+marked || fail "the line is not back"
+running || fail "the service does not run"
+ok
+
+NOW='go back'
+call Status
+is 'a["previous"] == "" and not a["can"]["back"]'
+rpm -U "$D"/sfdoctor-dummy-2-1.noarch.rpm "$D"/sfdoctor-dummy-extra-2-1.noarch.rpm
+cp "$D"/sfdoctor-dummy-2-1.noarch.rpm "$D"/sfdoctor-dummy-extra-2-1.noarch.rpm $STORE/incoming/
+call Check
+is 'a["installed"] == "2" and a["previous"] == "1" and a["can"]["back"] and a["copy"] == "saved"'
+change GoBack sfdoctor-dummy
+is 'r["result"]["ok"] and a["installed"] == "1" and a["previous"] == "2" and a["copy"] == "saved"'
+[ "$(version sfdoctor-dummy) $(version sfdoctor-dummy-extra)" = "1 1" ] || fail "not both packages went back"
+ok
+
+NOW='half a set'
+rm "$(find $STORE/packages -name '*extra-2-1*')"
+call Check
+is 'not a["can"]["back"] and a["previous"] == ""'
+call GoBack sfdoctor-dummy
+is 'not r["ok"] and r["error"] == "notoffered"'
+[ "$(version sfdoctor-dummy) $(version sfdoctor-dummy-extra)" = "1 1" ] || fail "something was installed"
+ok
+
+NOW=stranger
+for m in Status Check 'SwitchOff sfdoctor-dummy'; do
+    su -s /bin/sh nobody -c "gdbus call --system --dest org.sfdoctor --object-path /org/sfdoctor --method org.sfdoctor.$m" > "$W/last" 2>&1
+    grep -q '"error":"denied"' "$W/last" || fail "$m is not denied"
+    ! grep -q addons "$W/last" || fail "$m tells something"
+done
+su -s /bin/sh nobody -c "python3 - org.sfdoctor" > "$W/last" 2>&1 <<'EOF'
+import subprocess, sys
+r = subprocess.run(["gdbus", "call", "--system", "--dest", "org.freedesktop.DBus", "--object-path", "/org/freedesktop/DBus",
+                    "--method", "org.freedesktop.DBus.RequestName", "org.sfdoctor", "4"], capture_output=True, text=True)
+print(r.returncode, r.stderr)
+EOF
+grep -q 'not allowed to own' "$W/last" || fail "another user can take its name"
+marked || fail "it was switched off"
+ok
+
+NOW=interrupted
+sed -i "/^$MARK\$/d" $T
+call Check
+is 'a["reason"] == "part"'
+touch /run/sfdoctor-dummy-slow
+call Repair sfdoctor-dummy
+is 'r["ok"] and r["job"]["action"] == "repair"'
+sleep 1
+systemctl kill -s KILL sfdoctor
+sleep 1
+rm -f /run/sfdoctor-dummy-slow
+[ -e /var/lib/sfdoctor/job.json ] || fail "no job file"
+sleep 5
+call Status
+is 'a["state"] == "problem" and a["reason"] == "interrupted" and a["can"]["repair"] and not r["job"]'
+change Repair sfdoctor-dummy
+is 'r["result"]["ok"] and a["state"] == "step"'
+marked || fail "the line is not back"
+ok
+
+NOW=unfit
+rpm -U "$D"/sfdoctor-dummy-target-3-1.noarch.rpm
+call Check
+is 'a["state"] == "problem" and a["reason"] == "update"'
+change Repair sfdoctor-dummy
+is 'not r["result"]["ok"] and r["result"]["code"] == "unfit" and a["reason"] == "unfit" and a["text"] == "The line does not fit."'
+change SwitchOff sfdoctor-dummy
+is 'r["result"]["ok"] and a["state"] == "off"'
+rpm -U --oldpackage "$D"/sfdoctor-dummy-target-1-1.noarch.rpm
+change SwitchOff sfdoctor-dummy
+is 'a["state"] == "off"'
+! marked || fail "the line is still there"
+ok
+
+NOW='no restart words'
+rpm -qp --scripts "$RPM" > "$W/last"
+! grep -iE 'reboot|lipstick|pulseaudio' "$W/last" || fail "in its scripts"
+ok
+
+NOW=leave
+rpm -e sfdoctor > "$W/last" 2>&1 || fail "it cannot be removed"
+quiet "$W/last" || fail "the removal says something"
+marked || fail "the line is not back"
+running || fail "the service does not run"
+for f in /var/lib/sfdoctor $STORE /usr/bin/sfdoctor /etc/systemd/user/post-user-session.target.wants/sfdoctor-check.timer; do
+    [ ! -e $f ] && [ ! -L $f ] || fail "$f is still there"
+done
+[ -f /usr/share/sfdoctor/addons.d/sfdoctor-dummy.json ] || fail "it took a file of the dummy"
+rpm -e sfdoctor-dummy sfdoctor-dummy-extra sfdoctor-dummy-target || fail "the dummy cannot be removed"
+ok
+echo "all twelve passed"

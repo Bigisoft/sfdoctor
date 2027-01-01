@@ -1,0 +1,19 @@
+{
+  "format": 1,
+  "package": "sfdoctor-dummy",
+  "name": "Dummy",
+  "watch": ["sfdoctor-dummy-target"],
+  "checks": [
+    {
+      "id": "line",
+      "kind": "command",
+      "run": ["/usr/libexec/sfdoctor-dummy/dummy-apply", "check"],
+      "problem": "The line is missing.",
+      "repair": [["/usr/libexec/sfdoctor-dummy/dummy-apply", "apply"]],
+      "after": "home",
+      "unfit": "The line does not fit."
+    }
+  ],
+  "off": { "run": [["/usr/libexec/sfdoctor-dummy/dummy-apply", "restore"]], "after": "home" },
+  "on": { "run": [["/usr/libexec/sfdoctor-dummy/dummy-apply", "apply"]], "after": "home" }
+}

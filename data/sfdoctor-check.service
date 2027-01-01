@@ -1,0 +1,8 @@
+[Unit]
+Description=Add-on doctor: has a system update broken an add-on?
+After=dbus.socket
+
+[Service]
+Type=oneshot
+Nice=10
+ExecStart=/usr/bin/sfdoctor after-boot

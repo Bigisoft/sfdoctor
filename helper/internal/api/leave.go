@@ -3,11 +3,11 @@ package api
 import (
 	"context"
 	"os"
+	"path/filepath"
 
 	"sfdoctor/internal/act"
 	"sfdoctor/internal/addon"
 	"sfdoctor/internal/check"
-	"sfdoctor/internal/state"
 )
 
 // Leave switches on again whatever was switched off, because nobody can do it
@@ -67,7 +67,10 @@ func (o *Doctor) leave(ctx context.Context) bool {
 	if !clean {
 		return false
 	}
-	_ = state.ClearJob(o.d.StateDir)
 	ok := os.RemoveAll(o.d.StoreRoot) == nil
-	return os.RemoveAll(o.d.StateDir) == nil && ok
+	files, err := os.ReadDir(o.d.StateDir) // the folder itself is the package's
+	for _, f := range files {
+		ok = os.Remove(filepath.Join(o.d.StateDir, f.Name())) == nil && ok
+	}
+	return err == nil && ok
 }

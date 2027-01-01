@@ -35,6 +35,9 @@ func TestLeaveSwitchesEverythingOn(t *testing.T) {
 	if !away(p.d.StoreRoot) || !away(p.d.StateDir+"/state.json") || !away(p.d.StateDir+"/fingerprint") {
 		t.Error("its files are still there")
 	}
+	if away(p.d.StateDir) {
+		t.Error("the folder belongs to the package, which takes it away itself")
+	}
 }
 
 func TestLeaveWithNothingToDo(t *testing.T) {
