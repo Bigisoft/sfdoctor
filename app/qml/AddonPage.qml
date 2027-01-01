@@ -9,7 +9,7 @@ Page {
     readonly property var found: Texts.find(app.report, addonId)
     // the last one known: it stays on the screen while the page closes
     property var addon: ({ name: "", state: "", reason: "", text: "", files: [], installed: "", previous: "", copy: "",
-                           step: "", desc_error: "", can: {}, after: {}, why: [] })
+                           step: "", desc_error: "", unchecked: "", off_hint: "", off_units: false, can: {}, after: {}, why: [] })
     readonly property string os: app.report ? app.report.os : ""
     readonly property bool lookOnly: !!app.report && app.report.look_only
     readonly property bool working: app.job !== null || waiting
@@ -22,6 +22,16 @@ Page {
     property string said: ""         // how the last change of this page ended, or why it did not start
     property bool worked: false
     property bool closing: false
+
+    // what forbids a change can have passed meanwhile
+    readonly property bool inView: status === PageStatus.Active && Qt.application.active
+    onInViewChanged: if (inView) app.refresh()
+    Timer {
+        interval: 5000
+        repeat: true
+        running: page.inView && page.refusedNow !== "" && !page.working
+        onTriggered: app.refresh()
+    }
 
     onFoundChanged: take()
     Component.onCompleted: take()
@@ -67,12 +77,21 @@ Page {
         started = false
         app.act(method, [app.text(what || addonId)], function (why) {
             said = why
-            started = why === "" && method !== "Forget"   // that one leaves nothing to wait for
+            started = why === "" && method !== "Forget" && method !== "Dismiss"   // those leave nothing to wait for
             waiting = started
         })
     }
 
     RemorsePopup { id: remorse }
+
+    TextMetrics {   // the header would cut a long name at its beginning
+        id: name
+        font.pixelSize: Theme.fontSizeLarge
+        font.family: Theme.fontFamilyHeading
+        elide: Text.ElideRight
+        elideWidth: page.width - 2 * Theme.horizontalPageMargin - Theme.itemSizeSmall   // the dots of the page stack
+        text: app.plain(page.addon.name)
+    }
 
     SilicaFlickable {
         anchors.fill: parent
@@ -83,7 +102,7 @@ Page {
             width: parent.width
             spacing: Theme.paddingLarge
 
-            PageHeader { title: app.plain(page.addon.name) }
+            PageHeader { title: name.elidedText }
 
             // 1. what is wrong
             Words { text: Texts.problem(page.addon, page.os) }
@@ -94,6 +113,10 @@ Page {
             Words {
                 small: true
                 text: Texts.descriptionLine(page.addon.desc_error)
+            }
+            Words {
+                small: true
+                text: Texts.uncheckedLine(page.addon.unchecked)
             }
             Words {
                 small: true
@@ -122,7 +145,7 @@ Page {
                 }
                 Words {
                     small: true
-                    text: page.addon.copy === "wrong" ? Texts.noCopy(page.addon) : ""
+                    text: page.addon.copy === "wrong" || page.addon.copy === "absent" ? Texts.noCopy(page.addon) : ""
                 }
                 Button {
                     visible: !!page.addon.can.fetch
@@ -210,8 +233,14 @@ Page {
                 }
                 Words {
                     small: true
-                    text: !step.possible && page.addon.step === "home" && app.report && app.report.utilities
-                          ? qsTr("Restart the phone's home screen from Settings > Utilities.") : ""
+                    text: step.possible || page.lookOnly ? "" : Texts.noRestart(page.addon.step, !!app.report && app.report.utilities)
+                }
+                Button {   // nobody would notice that it is done
+                    visible: !!page.addon.can.dismiss
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    preferredWidth: Theme.buttonWidthLarge
+                    text: qsTr("I have done it")
+                    onClicked: page.act("Dismiss")
                 }
                 Button {
                     anchors.horizontalCenter: parent.horizontalCenter
@@ -279,7 +308,7 @@ Page {
                 small: true
                 text: page.gone ? ""
                     : page.addon.can.off || page.addon.can.on
-                      ? (page.refusedNow !== "" ? page.refusedNow : page.addon.can.off ? Texts.offHint(page.addon.after.off) : "")
+                      ? (page.refusedNow !== "" ? page.refusedNow : page.addon.can.off ? Texts.offHint(page.addon) : "")
                     : page.lookOnly ? "" : qsTr("It cannot be switched off from here.")
             }
         }

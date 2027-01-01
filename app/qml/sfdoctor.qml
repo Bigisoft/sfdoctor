@@ -10,8 +10,10 @@ ApplicationWindow {
     property var report: null            // the helper's last good answer
     property string reportText: ""       // the same, to see whether anything changed
     property bool helperSilent: false    // the last call did not reach it, or it could not check
+    property string silence: ""          // why: "helper" (nobody answers), "check" or "denied"
+    property int patience: 12            // how often a slow answer is waited for once more
     property bool checking: false
-    property var busy: ({})              // call in flight, by method and argument
+    property var inFlight: ({})          // the calls under way, by method and argument
     property int nowSeconds: 0           // the clock, for "checked ... ago"
     property var firstPage: null
     property string wantedPage: ""       // an add-on's id, from a tap on the notification
@@ -79,29 +81,34 @@ ApplicationWindow {
         return String(s === undefined || s === null ? "" : s).replace(/</g, "\u2039")
     }
 
-    // One call to the helper. done(reply) comes for every answer, failed() when
-    // there is none. The same call is not made twice at a time.
+    // One call to the helper. done(reply) comes for every answer, failed(slow)
+    // when there is none: at once when nobody is there, after the bus has lost
+    // patience when the helper works on something. The same call is not made
+    // twice at a time.
     function call(method, args, done, failed) {
         var key = method + (args.length ? ":" + args[0].value : "")
-        if (busy[key])
+        if (inFlight[key])
             return
-        busy[key] = true
+        inFlight[key] = true
+        var since = Date.now()
         svc.typedCall(method, args, function (json) {
-            busy[key] = false
+            inFlight[key] = false
             var r
             try { r = JSON.parse(json) } catch (e) { r = { ok: false, error: "check" } }
             done(r, json)
         }, function () {
-            busy[key] = false
+            inFlight[key] = false
             if (failed)
-                failed()
+                failed(Date.now() - since > 15000)
         })
     }
 
     function take(r, json) {
         tick()
         checking = false
+        patience = 12
         helperSilent = !r.ok && r.error !== "busy"
+        silence = helperSilent ? r.error : ""
         if (r.ok && r.addons && json !== reportText) {   // the list keeps its place when nothing changed
             reportText = json
             report = r
@@ -111,12 +118,22 @@ ApplicationWindow {
     }
 
     function refresh() {
-        call("Status", [], take, function () { checking = false; helperSilent = true })
+        call("Status", [], take, function (slow) {
+            if (slow && patience > 0) {
+                patience -= 1
+                refresh()
+                return
+            }
+            checking = false
+            silence = "helper"
+            helperSilent = true
+        })
     }
 
     function check() {
         checking = true
-        // a long check can outlast the patience of the bus: Status waits for it
+        // a long check can outlast the patience of the bus: Status waits for it,
+        // more than once if need be
         call("Check", [], function (r, json) {
             take(r, json)
             if (!r.ok && r.error === "busy")
@@ -136,7 +153,10 @@ ApplicationWindow {
             var other = r.job ? Texts.find(report, r.job.addon) : null
             done(r.ok ? "" : Texts.refusal(r.error, other ? other.name : ""))
             refresh()
-        }, function () { done(Texts.noHelper()) })
+        }, function (slow) {
+            done(slow ? Texts.slowHelper() : Texts.silence("helper"))
+            refresh()
+        })
     }
 
     function text(s) { return { "type": "s", "value": s } }

@@ -44,7 +44,7 @@ Page {
                 font.pixelSize: Theme.fontSizeSmall
                 color: Theme.secondaryHighlightColor
                 textFormat: Text.PlainText
-                text: app.helperSilent ? Texts.noHelper()
+                text: app.helperSilent ? Texts.silence(app.silence)
                     : app.report && !app.checking ? Texts.checkedLine(app.report, app.nowSeconds) : " "
             }
             Label {

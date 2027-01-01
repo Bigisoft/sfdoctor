@@ -174,7 +174,7 @@ func TestNoDuplicateProperties(t *testing.T) {
 // A property with the name of a built-in one leaves the app's window empty,
 // and Qt 5.6 does not know everything newer versions do.
 func TestNoForbiddenRootNames(t *testing.T) {
-	bad := regexp.MustCompile(`property\s+\w+\s+(enabled|active|width|height|visible|data|parent|state|children|status|title|app)\b`)
+	bad := regexp.MustCompile(`property\s+\w+\s+(enabled|active|width|height|visible|data|parent|state|children|status|title|app|busy)\b`)
 	alias := regexp.MustCompile(`readonly\s+property\s+alias|\b(let|const)\s|=>|\?\?|\?\.[a-zA-Z]|required property|\.includes\(|\.padStart\(`)
 	for f, src := range sources(t, "../app/qml/*") {
 		for _, m := range bad.FindAllString(src, -1) {
@@ -185,6 +185,42 @@ func TestNoForbiddenRootNames(t *testing.T) {
 		for _, m := range alias.FindAllString(src, -1) {
 			t.Errorf("%s: %q is not for Qt 5.6", f, m)
 		}
+	}
+}
+
+// has looks for a pattern in one file of the app.
+func has(t *testing.T, file, pattern string) bool {
+	t.Helper()
+	return regexp.MustCompile(pattern).MatchString(sources(t, "../app/qml/"+file)["../app/qml/"+file])
+}
+
+// What forbids a change passes while the page is open.
+func TestReasonsAreAskedAgain(t *testing.T) {
+	if !has(t, "AddonPage.qml", `inView: status === PageStatus.Active && Qt.application.active`) ||
+		!has(t, "AddonPage.qml", `onInViewChanged: if \(inView\) app\.refresh\(\)`) ||
+		!has(t, "AddonPage.qml", `running: page\.inView && page\.refusedNow !== ""`) {
+		t.Error("the page shows old reasons")
+	}
+}
+
+// A call that fails after a long time was not answered yet; one that fails at
+// once has nobody to answer it.
+func TestSlowHelperIsNotDead(t *testing.T) {
+	if !has(t, "sfdoctor.qml", `failed\(Date\.now\(\) - since > \d+\)`) || !has(t, "sfdoctor.qml", `slow && patience > 0`) ||
+		!has(t, "sfdoctor.qml", `done\(slow \? Texts\.slowHelper\(\)`) {
+		t.Error("a slow helper looks dead")
+	}
+	for _, f := range []string{"FirstPage.qml"} {
+		if !has(t, f, `Texts\.silence\(app\.silence\)`) {
+			t.Errorf("%s has one sentence for every failure", f)
+		}
+	}
+}
+
+// PageHeader aligns to the right: what does not fit must go at the end.
+func TestLongTitlesAreShortened(t *testing.T) {
+	if !has(t, "AddonPage.qml", `PageHeader \{ title: \w+\.elidedText \}`) || !has(t, "AddonPage.qml", `elide: Text\.ElideRight`) {
+		t.Error("a long name is cut at its beginning")
 	}
 }
 
@@ -223,7 +259,8 @@ func TestEveryCodeHasASentence(t *testing.T) {
 	for _, c := range []string{"files", "update", "part", "unit", "unfit", "again", "interrupted", "gone", // reasons
 		"call", "recording", "playback", "bluetooth_audio", "unknown_sound", "unknown_call", "installing", "updating", "busy", // refusals
 		"look-only", "nocopy", "notoffered", "disk", "check",
-		"rpm", "slow", "partly", "stopped", "restart", "offline", "wrong", "space", // outcomes
+		"rpm", "unit", "unchecked", "slow", "partly", "stopped", "restart", "offline", "wrong", "absent", "space", // outcomes
+		"unknown", "denied", "forget", "dismiss",
 		"repair", "off", "on", "back", "fetch", "home", "sound"} {
 		if !strings.Contains(src, `case "`+c+`"`) {
 			t.Errorf("no sentence for %s", c)

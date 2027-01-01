@@ -15,11 +15,22 @@ function sentence(report) {
         return count(report.problems, qsTr("1 add-on needs repair"), qsTr("%n add-ons need repair"))
     if (report.steps > 0)
         return count(report.steps, qsTr("1 step is left"), qsTr("%n steps are left"))
+    if (report.unknown > 0)
+        return count(report.unknown, qsTr("1 add-on could not be checked"), qsTr("%n add-ons could not be checked"))
     return qsTr("Everything works")
 }
 
-function noHelper() {
+// why there is no report
+function silence(code) {
+    switch (code) {
+    case "denied": return qsTr("Only the person using the phone can ask Add-on doctor.")
+    case "check": return qsTr("The package database gives no answer. Try again in a minute.")
+    }
     return qsTr("Add-on doctor's own helper does not answer. Install Add-on doctor again.")
+}
+
+function slowHelper() {
+    return qsTr("No answer yet: it takes longer than usual.")
 }
 
 function couldNotCheck() {
@@ -77,6 +88,7 @@ function listLine(addon) {
     case "problem": return addon.partly && addon.reason === "part" ? qsTr("It is partly switched off") : reasonLine(addon.reason)
     case "gone": return reasonLine("gone")
     case "step": return addon.step === "sound" ? qsTr("Restart the sound to finish") : qsTr("Restart the home screen to finish")
+    case "unknown": return qsTr("Could not be checked")
     case "off": return qsTr("Switched off by you")
     }
     return ""
@@ -92,6 +104,8 @@ function fileNames(files) {
 function problem(addon, os) {
     if (addon.state === "gone")
         return qsTr("It is no longer installed. A system update or another program removed it.")
+    if (addon.state === "unknown")
+        return qsTr("Could not be checked.")
     if (addon.state !== "problem")
         return addon.state === "fine" ? qsTr("Nothing is wrong.") : ""
     if (addon.partly)
@@ -118,6 +132,11 @@ function descriptionLine(why) {
                            : qsTr("Its description could not be used: %1").arg(why)
 }
 
+// what could not be looked at, next to what the description's own line says
+function uncheckedLine(why) {
+    return why ? qsTr("One of its checks gave no answer: %1").arg(why) : ""
+}
+
 function repairHint(after) {
     var s = qsTr("Takes a few seconds.")
     if (after === "home")
@@ -127,8 +146,11 @@ function repairHint(after) {
     return s
 }
 
-function offHint(after) {
-    var s = qsTr("Puts Jolla's own files back. Your settings stay.")
+function offHint(addon) {
+    var after = addon.after.off
+    var s = addon.off_hint ? addon.off_hint
+          : addon.off_units ? qsTr("Stops its background service. Your settings stay.")
+          : qsTr("Puts Jolla's own files back. Your settings stay.")
     if (after === "home")
         s += " " + qsTr("This shows after the home screen restarts, and you choose when.")
     else if (after === "sound")
@@ -151,7 +173,8 @@ function refusal(code, jobName) {
     case "look-only": return qsTr("Add-on doctor is set to only look, so it changes nothing.")
     case "nocopy": return qsTr("The saved copy can no longer be used.")
     case "disk": return qsTr("Not now: nothing can be written to the phone's storage.")
-    case "check": return couldNotCheck() + "."
+    case "check":
+    case "denied": return silence(code)
     case "notoffered": return qsTr("This is no longer possible. Check again.")
     }
     return qsTr("This is not possible.")
@@ -173,6 +196,8 @@ function result(r, step, version) {
     switch (r.code) {
     case "rpm": return qsTr("That did not work: the package could not be installed on this Sailfish version.")
     case "unfit": return qsTr("That did not work: it does not fit this Sailfish version.")
+    case "unit": return qsTr("That did not work: its background service does not start.")
+    case "unchecked": return qsTr("It was done, but whether it works could not be checked.")
     case "slow": return qsTr("That did not work: a step took too long.")
     case "partly": return qsTr("That did not work: it is partly switched off.")
     case "stopped": return qsTr("That did not work: it was interrupted.")
@@ -180,6 +205,7 @@ function result(r, step, version) {
     case "restart": return qsTr("That did not work: it could not be restarted.")
     case "offline": return qsTr("That did not work: GitHub cannot be reached.")
     case "wrong": return qsTr("The package on GitHub is not the one installed here, so no copy was saved.")
+    case "absent": return noPackage()
     case "space": return qsTr("Not enough free space to save a copy (%1 MB needed).").arg(Math.ceil(r.size / 1048576) + 100)
     }
     return qsTr("That did not work: %1").arg(refusal(r.code, ""))
@@ -193,7 +219,21 @@ function stepText(part) {
     return ""
 }
 
+// the service to restart was not found
+function noRestart(part, utilities) {
+    var s = qsTr("It cannot be restarted from here.")
+    if (part === "home" && utilities)
+        s += " " + qsTr("Restart the phone's home screen from Settings > Utilities.")
+    return s
+}
+
+function noPackage() {
+    return qsTr("GitHub shows no package of this version, so no copy can be fetched.")
+}
+
 function noCopy(addon) {
+    if (addon.copy === "absent")
+        return noPackage()
     if (addon.copy === "wrong")
         return qsTr("The package on GitHub is not the one installed here, so no copy was saved.")
     return qsTr("No copy of %1 is saved yet.").arg(versionLabel(addon.installed, addon.test_build))
@@ -218,6 +258,8 @@ function done(entry) {
     case "on": s = qsTr("Switched on %1"); break
     case "back": s = qsTr("Went back with %1"); break
     case "again": s = qsTr("Installed %1 again"); break
+    case "forget": s = qsTr("Forgot %1"); break
+    case "dismiss": s = qsTr("Took a step of %1 as done"); break
     default:
         s = qsTr("Restarted %1")
         name = name === "sound" ? qsTr("the sound") : qsTr("the home screen")

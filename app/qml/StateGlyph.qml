@@ -2,12 +2,13 @@ import QtQuick 2.6
 import Sailfish.Silica 1.0
 
 // The sign in front of an add-on: a check mark, an exclamation mark, a dot for
-// a step that is left, or an empty ring for switched off.
+// a step that is left, an empty ring for switched off, or a question mark for
+// what could not be checked.
 Canvas {
     id: glyph
 
     property string kind: "fine"
-    property color mark: kind === "fine" ? "#8fd6a3" : kind === "off" ? Theme.secondaryColor
+    property color mark: kind === "fine" ? "#8fd6a3" : kind === "off" || kind === "unknown" ? Theme.secondaryColor
                        : kind === "step" ? Theme.highlightColor : "#ff9a76"
 
     implicitWidth: Theme.iconSizeExtraSmall
@@ -32,6 +33,12 @@ Canvas {
             c.stroke()
         } else if (glyph.kind === "off") {
             c.arc(s / 2, s / 2, s * 0.38, 0, 2 * Math.PI)
+            c.stroke()
+        } else if (glyph.kind === "unknown") {
+            c.arc(s / 2, s * 0.32, s * 0.2, Math.PI, 2.45 * Math.PI)
+            c.lineTo(s / 2, s * 0.64)
+            c.moveTo(s / 2, s * 0.85)
+            c.lineTo(s / 2, s * 0.855)
             c.stroke()
         } else if (glyph.kind === "step") {
             c.arc(s / 2, s / 2, s * 0.38, 0, 2 * Math.PI)
