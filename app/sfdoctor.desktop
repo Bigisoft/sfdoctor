@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Add-on doctor
+Icon=/usr/share/sfdoctor/icon.png
+Exec=sailfish-qml sfdoctor
+X-Nemo-Single-Instance=yes
+
+[X-Sailjail]
+Sandboxing=Disabled

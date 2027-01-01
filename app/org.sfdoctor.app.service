@@ -1,0 +1,3 @@
+[D-BUS Service]
+Name=org.sfdoctor.app
+Exec=/usr/bin/invoker --type=generic --id=sfdoctor --single-instance /usr/bin/sailfish-qml sfdoctor
