@@ -10,6 +10,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 	"syscall"
 )
 
@@ -141,6 +142,15 @@ func (s *State) Log(e Entry) {
 
 // WriteFingerprint notes the system of the last check where the user can read it.
 func WriteFingerprint(dir, fp string) error { return write(dir, printFile, []byte(fp+"\n"), 0644) }
+
+// ReadFingerprint is the system of the last check, "" when there was none.
+func ReadFingerprint(dir string) (string, error) {
+	b, err := os.ReadFile(filepath.Join(dir, printFile))
+	if errors.Is(err, fs.ErrNotExist) {
+		return "", nil
+	}
+	return strings.TrimSuffix(string(b), "\n"), err
+}
 
 // Job is the change that is running. Units is how the units were before, so
 // that they can be put back even when the state was lost.

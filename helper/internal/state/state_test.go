@@ -145,3 +145,16 @@ func TestQuietIsVisibleToTheUser(t *testing.T) {
 		t.Errorf("on: %v", err)
 	}
 }
+
+func TestReadFingerprint(t *testing.T) {
+	dir := t.TempDir()
+	if s, err := ReadFingerprint(dir); err != nil || s != "" {
+		t.Errorf("never checked: %q %v", s, err)
+	}
+	if err := WriteFingerprint(dir, "5.2|a=1-1@5"); err != nil {
+		t.Fatal(err)
+	}
+	if s, err := ReadFingerprint(dir); err != nil || s != "5.2|a=1-1@5" {
+		t.Errorf("%q %v", s, err)
+	}
+}

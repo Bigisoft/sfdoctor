@@ -19,7 +19,10 @@ import (
 // set by the build: -ldflags "-X main.version=1.2.3"
 var version = "dev"
 
-const idleLimit = time.Minute
+const (
+	idleLimit  = time.Minute
+	leaveLimit = 2 * time.Minute
+)
 
 func main() { os.Exit(run(os.Args[1:], os.Stdout)) }
 
@@ -35,14 +38,31 @@ func run(args []string, out io.Writer) int {
 				return 1
 			}
 			return 0
+		case "after-boot":
+			ctx, stop := ending()
+			defer stop()
+			d, done, err := bootPhone(ctx)
+			if err != nil {
+				fmt.Fprintln(os.Stderr, "sfdoctor:", err)
+				return 0 // the next start of the session tries again
+			}
+			defer done()
+			return afterBoot(ctx, d)
+		case "leave":
+			leave()
+			return 0 // the package goes either way
 		}
 	}
-	fmt.Fprintln(out, "usage: sfdoctor serve|version")
+	fmt.Fprintln(out, "usage: sfdoctor serve|after-boot|leave|version")
 	return 2
 }
 
+func ending() (context.Context, context.CancelFunc) {
+	return signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
+}
+
 func serve() error {
-	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
+	ctx, stop := ending()
 	defer stop()
 	conn, err := dbus.ConnectSystemBus()
 	if err != nil {
@@ -54,4 +74,17 @@ func serve() error {
 		return err
 	}
 	return api.Serve(ctx, conn, d, idleLimit)
+}
+
+// leave runs when the package is removed.
+func leave() {
+	ctx, stop := context.WithTimeout(context.Background(), leaveLimit)
+	defer stop()
+	d, err := phone(nil)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "sfdoctor:", err) // it can still do without that file
+	}
+	if !api.New(d).Leave(ctx) {
+		fmt.Fprintln(os.Stderr, "sfdoctor: not everything could be switched on again; what belongs to the add-ons is in", d.StoreRoot)
+	}
 }
