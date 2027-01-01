@@ -71,7 +71,7 @@ func (e Exec) Do(ctx context.Context, i Intent, a addon.Addon, steps []Step, st 
 			return Outcome{Code: "stopped"}
 		}
 		if out.Code == "" {
-			out.Code = e.step(ctx, i, a, s, steps)
+			out.Code = e.step(context.WithoutCancel(ctx), i, a, s) // a step always ends by itself
 		}
 		if out.Code != "" {
 			break
@@ -145,7 +145,7 @@ func merge(were []state.UnitWas, steps []Step) []state.UnitWas {
 	return l
 }
 
-func (e Exec) step(ctx context.Context, i Intent, a addon.Addon, s Step, all []Step) string {
+func (e Exec) step(ctx context.Context, i Intent, a addon.Addon, s Step) string {
 	switch s.Kind {
 	case "test-install", "install":
 		files, err := e.S.Paths(a.ID, s.Copies) // read once more, right before rpm gets them

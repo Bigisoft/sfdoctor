@@ -609,3 +609,33 @@ func TestNoRestartVerbAnywhere(t *testing.T) {
 		}
 	}
 }
+
+// stubborn notes a program that would be killed because the helper has to end.
+type stubborn struct {
+	run.Runner
+	cancel func()
+	killed []string
+}
+
+func (s *stubborn) Run(x context.Context, c run.Cmd) (run.Result, error) {
+	if c.Argv[0] == "rpm" && c.Argv[1] == "-U" {
+		s.cancel()
+		if x.Err() != nil {
+			s.killed = c.Argv
+		}
+	}
+	return s.Runner.Run(x, c)
+}
+
+func TestStopNeverKillsAStep(t *testing.T) {
+	b := newBench(t)
+	b.st.Current = b.copies("good-1-1.noarch", "good-extra-1-1.noarch")
+	steps, err := b.plan(Repair, badFile)
+	must(t, err)
+	c, cancel := context.WithCancel(ctx)
+	s := &stubborn{Runner: b.f, cancel: cancel}
+	b.e.R, b.e.Q = s, rpmq.Q{R: s}
+	if out := b.e.Do(c, Repair, b.a, steps, b.st); out.Code != "stopped" || s.killed != nil {
+		t.Errorf("%+v, killed %v", out, s.killed)
+	}
+}
