@@ -1,0 +1,12 @@
+.......T.    /usr/bin/x
+S.5....T.  c /etc/x.conf
+missing   g /var/lib/x/y
+missing     /usr/share/x/page.qml
+missing   d /usr/share/doc/x/README
+.M...UG..    /var/lib/x
+S.5....T.    /usr/share/x/with space.qml
+....L....    /usr/lib64/a.so
+Unsatisfied dependencies for x-1-1.aarch64:
+	libfoo.so.1()(64bit) is needed by (installed) x-1-1.aarch64
+	home-screen >= 3 is needed by x-1-1.aarch64
+	y conflicts with x-1-1.aarch64
