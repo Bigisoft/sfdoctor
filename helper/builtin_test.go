@@ -93,6 +93,9 @@ func TestBuiltinRules(t *testing.T) {
 		!slices.Equal(eq.On.Busy, sound) || !slices.Equal(eq.Reinstall.Busy, sound) {
 		t.Errorf("the equalizer: %+v", eq)
 	}
+	if eq.Off != nil && (eq.Off.Hint == "" || strings.Contains(eq.Off.Hint, "Jolla")) { // its files stay where they are
+		t.Errorf("the equalizer's hint: %q", eq.Off.Hint)
+	}
 	if k, ok := all["parrotfish-keyboard"]; !ok || k.Off != nil || k.On != nil {
 		t.Errorf("the keyboard cannot be switched off from here: %+v", k)
 	}

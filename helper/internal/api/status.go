@@ -38,12 +38,13 @@ type Done struct {
 
 // Can says which buttons an add-on has.
 type Can struct {
-	Repair bool `json:"repair"`
-	Off    bool `json:"off"`
-	On     bool `json:"on"`
-	Back   bool `json:"back"`
-	Fetch  bool `json:"fetch"`
-	Again  bool `json:"again"`
+	Repair  bool `json:"repair"`
+	Off     bool `json:"off"`
+	On      bool `json:"on"`
+	Back    bool `json:"back"`
+	Fetch   bool `json:"fetch"`
+	Again   bool `json:"again"`
+	Dismiss bool `json:"dismiss"` // the step that is left
 }
 
 // After says what must restart before each button's change shows.
@@ -59,7 +60,7 @@ type After struct {
 type AddonView struct {
 	ID        string   `json:"id"`
 	Name      string   `json:"name"`
-	State     string   `json:"state"`  // problem, gone, step, off or fine
+	State     string   `json:"state"`  // problem, gone, step, unknown, off or fine
 	Reason    string   `json:"reason"` // files, update, part, unit, unfit, again, interrupted or gone
 	Partly    bool     `json:"partly"` // switching off or on stopped halfway
 	Text      string   `json:"text"`   // the description's own sentence
@@ -67,9 +68,12 @@ type AddonView struct {
 	Installed string   `json:"installed"`
 	Previous  string   `json:"previous"`
 	TestBuild bool     `json:"test_build"`
-	Copy      string   `json:"copy"` // saved, none, wrong or space
+	Copy      string   `json:"copy"` // saved, none, wrong, absent or space
 	Step      string   `json:"step"` // home or sound
 	DescError string   `json:"desc_error"`
+	Unchecked string   `json:"unchecked"` // what could not be looked at
+	OffHint   string   `json:"off_hint"`  // the description's own sentence about Switch off
+	OffUnits  bool     `json:"off_units"` // there is nothing but units to switch off
 	Can       Can      `json:"can"`
 	After     After    `json:"after"`
 	Why       []string `json:"why"` // what forbids its changes right now
@@ -86,7 +90,8 @@ type Status struct {
 	Count     int             `json:"count"`
 	Problems  int             `json:"problems"`
 	Steps     int             `json:"steps"`
-	Doctor    string          `json:"doctor"` // damaged, store:<why> or ""
+	Unknown   int             `json:"unknown"` // add-ons that could not be checked
+	Doctor    string          `json:"doctor"`  // damaged, store:<why> or ""
 	Stored    int64           `json:"stored"`
 	Options   map[string]bool `json:"options"`
 	History   []Done          `json:"history"`
@@ -97,7 +102,7 @@ type Status struct {
 	Addons    []AddonView     `json:"addons"`
 }
 
-var groups = []string{"problem", "gone", "step", "off", "fine"}
+var groups = []string{"problem", "gone", "step", "unknown", "off", "fine"}
 
 // StatusJSON puts the add-ons in order, counts them and writes the text.
 func StatusJSON(s Status) string {
@@ -117,6 +122,8 @@ func StatusJSON(s Status) string {
 			s.Problems++
 		case "step":
 			s.Steps++
+		case "unknown":
+			s.Unknown++
 		}
 		s.Addons[i].Files = list(a.Files)
 		s.Addons[i].Why = list(a.Why)
@@ -147,6 +154,7 @@ type place struct {
 	now      map[busy.Reason]bool
 	print    string // the fingerprint of the system as it is
 	lookOnly bool
+	stuck    func(*state.AddonState) bool // a step whose end nobody would notice
 }
 
 func fit(print string, a addon.Addon) string { return print + "|" + a.Main.VerRel() }
@@ -190,7 +198,14 @@ func blocked(now map[busy.Reason]bool, rules []string) []string {
 func (p place) view(a addon.Addon, r check.Result, st *state.AddonState) AddonView {
 	v := AddonView{ID: a.ID, Name: a.Name, State: "problem", Installed: a.Main.Version, TestBuild: a.Main.TestBuild(),
 		Step: st.Step, DescError: a.DescError, Copy: "none"}
-	problems := faults(r)
+	problems := r.Problems
+	if len(r.Unknown) > 0 {
+		v.Unchecked = r.Unknown[0]
+	}
+	// the state can be lost: what is switched off shows it
+	known := st.Off || st.OffPartly
+	aside := !known && p.store != nil && len(p.store.AsideList(a.ID)) > 0
+	unitsOff := !known && !aside && act.SwitchedOff(a, r) != nil
 	first := func(code string) *check.Problem {
 		for i := range problems {
 			if problems[i].Code == code || (code == "check" && strings.HasPrefix(problems[i].Code, "check:")) {
@@ -206,11 +221,11 @@ func (p place) view(a addon.Addon, r check.Result, st *state.AddonState) AddonVi
 	switch {
 	case st.Interrupted:
 		v.Reason, v.Partly = "interrupted", st.OffPartly
-	case st.OffPartly:
+	case st.OffPartly || aside:
 		v.Reason, v.Partly = "part", true
 	case st.Off && backOn(r, st):
 		v.Reason = "again"
-	case st.Off:
+	case st.Off || unitsOff:
 		v.State = "off"
 	case len(problems) > 0 && (r.Unfit || st.Unfit == fit(p.print, a)):
 		v.Reason = "unfit"
@@ -229,6 +244,8 @@ func (p place) view(a addon.Addon, r check.Result, st *state.AddonState) AddonVi
 		v.Reason = part
 	case st.Step != "":
 		v.State = "step"
+	case len(r.Unknown) > 0 || a.DescError != "": // then none of its own checks could run
+		v.State = "unknown"
 	default:
 		v.State = "fine"
 	}
@@ -243,7 +260,7 @@ func (p place) view(a addon.Addon, r check.Result, st *state.AddonState) AddonVi
 	saved := p.saved(a, st)
 	if saved {
 		v.Copy = "saved"
-	} else if st.NoCopy == "wrong" || st.NoCopy == "space" {
+	} else if st.NoCopy == "wrong" || st.NoCopy == "absent" || st.NoCopy == "space" {
 		v.Copy = st.NoCopy
 	}
 	canBack := p.store != nil && store.Complete(a.Members, st.Previous) && p.store.Have(a.ID, st.Previous)
@@ -257,13 +274,14 @@ func (p place) view(a addon.Addon, r check.Result, st *state.AddonState) AddonVi
 		}
 	}
 	if !p.lookOnly {
-		mixed := st.OffPartly || v.Reason == "again"
+		mixed := st.OffPartly || aside || v.Reason == "again"
 		v.Can = Can{
-			Repair: v.State == "problem" && !mixed && (!act.NeedsCopy(r.Problems) || saved),
-			Off:    v.State != "off" && act.CanSwitchOff(a, r),
-			On:     st.Off || st.OffPartly,
-			Back:   canBack,
-			Fetch:  p.store != nil && !saved && a.Repo != "" && !a.Main.TestBuild() && st.NoCopy != "wrong",
+			Repair:  v.State == "problem" && !mixed && (!act.NeedsCopy(r.Problems) || saved),
+			Off:     v.State != "off" && act.CanSwitchOff(a, r),
+			On:      known || aside || unitsOff,
+			Back:    canBack,
+			Fetch:   p.store != nil && !saved && a.Repo != "" && !a.Main.TestBuild() && st.NoCopy != "wrong" && st.NoCopy != "absent",
+			Dismiss: st.Step != "" && p.stuck != nil && p.stuck(st),
 		}
 	}
 	v.After.Back = a.Desc.Reinstall.After
@@ -275,8 +293,9 @@ func (p place) view(a addon.Addon, r check.Result, st *state.AddonState) AddonVi
 	if act.NeedsCopy(r.Problems) && v.After.Repair == "" {
 		v.After.Repair = a.Desc.Reinstall.After
 	}
-	if a.Desc.Off != nil {
-		v.After.Off = a.Desc.Off.After
+	v.OffUnits = true
+	if off := a.Desc.Off; off != nil {
+		v.After.Off, v.OffHint, v.OffUnits = off.After, off.Hint, len(off.Run)+len(off.Aside) == 0
 	}
 	if a.Desc.On != nil {
 		v.After.On = a.Desc.On.After
@@ -289,12 +308,6 @@ func (p place) view(a addon.Addon, r check.Result, st *state.AddonState) AddonVi
 		}
 	}
 	return v
-}
-
-// faults are the problems that are the add-on's own. A description that does
-// not count is told on the add-on's page, but nothing is broken by it.
-func faults(r check.Result) []check.Problem {
-	return slices.DeleteFunc(slices.Clone(r.Problems), func(p check.Problem) bool { return p.Code == "description" })
 }
 
 // backOn says whether an add-on that was switched off works again: an update

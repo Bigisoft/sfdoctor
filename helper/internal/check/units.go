@@ -13,13 +13,15 @@ import (
 
 // Unit is a systemd unit a package brought, and how it is.
 type Unit struct {
-	Name    string
-	User    bool // runs in the user's session
-	Enabled bool
-	Active  string
-	OneShot bool
-	Stays   bool // systemd itself would keep it running once started
-	Judged  bool // false: nobody could be asked
+	Name     string
+	User     bool // runs in the user's session
+	Enabled  bool
+	Disabled bool // it could start by itself, and somebody has switched that off
+	Active   string
+	OneShot  bool
+	Stays    bool // systemd itself would keep it running once started
+	Ended    bool // it was started, has ended well, and systemd leaves it at that
+	Judged   bool // false: nobody could be asked
 }
 
 // Down says whether a unit that should run does not. One that is not enabled
@@ -28,7 +30,7 @@ func (u Unit) Down() bool {
 	if !u.Judged || !u.Enabled {
 		return false
 	}
-	return u.Active == "failed" || (u.Stays && !u.Running())
+	return u.Active == "failed" || (u.Stays && !u.Running() && !u.Ended)
 }
 
 // Running says whether it runs or is about to.
@@ -49,7 +51,8 @@ func Units(ctx context.Context, r run.Runner, files []string, session *run.User)
 		}
 		u := Unit{Name: name, User: dir == "/usr/lib/systemd/user/"}
 		c := run.Cmd{Argv: []string{"systemctl", "show", name, "-p", "UnitFileState", "-p", "ActiveState", "-p", "Type",
-			"-p", "Restart", "-p", "ConditionResult", "-p", "ConditionTimestampMonotonic"}, Timeout: 10 * time.Second}
+			"-p", "Restart", "-p", "ConditionResult", "-p", "ConditionTimestampMonotonic",
+			"-p", "Result", "-p", "ExecMainExitTimestampMonotonic"}, Timeout: 10 * time.Second}
 		if u.User {
 			if session == nil {
 				l = append(l, u)
@@ -78,6 +81,7 @@ func (u *Unit) read(out string) {
 	}
 	u.Judged = true
 	u.Enabled = p["UnitFileState"] == "enabled" || p["UnitFileState"] == "enabled-runtime"
+	u.Disabled = p["UnitFileState"] == "disabled"
 	u.Active = p["ActiveState"]
 	u.OneShot = p["Type"] == "oneshot"
 	u.Stays = true
@@ -85,6 +89,9 @@ func (u *Unit) read(out string) {
 		// one without Restart= may end whenever it likes, and one whose
 		// condition is not met was not started for a reason
 		skipped := p["ConditionResult"] == "no" && p["ConditionTimestampMonotonic"] != "0" && p["ConditionTimestampMonotonic"] != ""
+		again := p["Restart"] == "always" || p["Restart"] == "on-success"
+		exit := p["ExecMainExitTimestampMonotonic"]
+		u.Ended = !again && p["Result"] == "success" && exit != "0" && exit != ""
 		u.Stays = !u.OneShot && p["Restart"] != "no" && p["Restart"] != "" && !skipped
 	}
 }

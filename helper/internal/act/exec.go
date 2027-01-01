@@ -25,7 +25,8 @@ type Exec struct {
 }
 
 // Outcome is how it ended. Code is "" when fine, else "rpm", "unfit", "slow",
-// "partly", "nocopy", "installing" (something else is), "disk" (nothing was
+// "unit" (a service does not start), "unchecked" (done, but nobody knows whether
+// it works), "partly", "nocopy", "installing" (something else is), "disk" (nothing was
 // changed) or "stopped" (the helper has to end; the job file stays and tells
 // the next one).
 type Outcome struct {
@@ -45,6 +46,12 @@ func (e Exec) Do(ctx context.Context, i Intent, a addon.Addon, steps []Step, st 
 		st.OffPartly = true
 		if i == Off {
 			st.UnitsWere = merge(st.UnitsWere, steps)
+		} else if st.UnitsWere == nil { // the state did not know it
+			for _, s := range steps {
+				if s.Kind == "unit-on" {
+					st.UnitsWere = append(st.UnitsWere, s.Unit)
+				}
+			}
 		}
 	}
 	job := state.Job{Addon: a.ID, Action: string(i), Started: time.Now().Unix(), Units: st.UnitsWere}
@@ -83,12 +90,12 @@ func (e Exec) Do(ctx context.Context, i Intent, a addon.Addon, steps []Step, st 
 	}
 	st.Interrupted = false
 	if out.Code != "" {
-		e.failed(i, steps, st, &out)
+		e.failed(i, steps, job.Step, st, &out)
 	} else {
 		out.OK = true
 		e.worked(i, st)
 	}
-	if out.OK && out.After != "" {
+	if out.After != "" {
 		st.Step, st.StepMark = out.After, e.Mark(out.After)
 	}
 	_ = e.Save() // what is on the disk says "partly" then, which is safe
@@ -110,12 +117,17 @@ func (e Exec) worked(i Intent, st *state.AddonState) {
 	}
 }
 
-func (e Exec) failed(i Intent, steps []Step, st *state.AddonState, out *Outcome) {
-	out.After = ""
+// failed notes what a change left that ended with step at.
+func (e Exec) failed(i Intent, steps []Step, at int, st *state.AddonState, out *Outcome) {
+	if out.Code != "unchecked" {
+		out.After = ""
+	}
 	switch i {
 	case Off, On:
-		if i == On && out.Code == "unfit" { // all was put back, but it does not work
-			st.Off, st.OffPartly, st.UnitsWere, st.Unfit = false, false, nil, e.Fit
+		if i == On && steps[at].Kind == "recheck" { // all was put back, but it does not work
+			if st.Off, st.OffPartly, st.UnitsWere = false, false, nil; out.Code == "unfit" {
+				st.Unfit = e.Fit
+			}
 			return
 		}
 		out.Code = "partly"
@@ -216,13 +228,14 @@ func (e Exec) systemctl(ctx context.Context, u state.UnitWas, wanted map[string]
 		if v == "reset-failed" {
 			continue // one that has not failed may say no
 		}
-		if s := code(r, err, "unfit"); s != "" {
+		if s := code(r, err, "unit"); s != "" {
 			return s
 		}
 	}
 	return ""
 }
 
+// recheck looks whether the change has worked.
 func (e Exec) recheck(ctx context.Context, i Intent, a addon.Addon) string {
 	if a.Twice { // as it was when the change began
 		var names []string
@@ -231,32 +244,40 @@ func (e Exec) recheck(ctx context.Context, i Intent, a addon.Addon) string {
 		}
 		now, err := e.Q.Installed(ctx, names...)
 		if err != nil {
-			return "unfit"
+			return "unchecked"
 		}
 		a.Twice = slices.ContainsFunc(names, func(n string) bool { return len(now[n]) > 1 })
 	}
 	r := check.Evaluate(ctx, a, e.All, e.Env)
+	if i == Back {
+		return "" // the older version may have other faults; the next look tells them
+	}
 	if r.Failed {
-		return "unfit"
+		return "unchecked"
 	}
 	if i == Off {
-		if slices.ContainsFunc(working(a, r), func(u check.Unit) bool { return u.Stays && u.Running() }) {
+		// an undo that leaves things as they are says nothing about it
+		if r.Passed > 0 || slices.ContainsFunc(working(a, r), func(u check.Unit) bool { return u.Stays && u.Running() }) {
 			return "partly"
 		}
 		return ""
 	}
-	if i == Back {
-		return "" // the older version may have other faults; the next look tells them
-	}
-	if slices.ContainsFunc(r.Problems, func(p check.Problem) bool { return p.Code != "description" }) {
+	switch {
+	case slices.ContainsFunc(r.Problems, func(p check.Problem) bool { return p.Code != "unit" }):
 		return "unfit"
+	case len(r.Problems) > 0:
+		return "unit"
+	case len(r.Unknown) > 0:
+		return "unchecked"
 	}
 	return ""
 }
 
 // Recover looks for a job that did not finish, after a power loss for example,
-// and names its add-on. Nothing is undone: an interrupted Switch off or on is
-// shown as partly done, and either button completes one direction.
+// and names its add-on. An interrupted Switch off or on is shown as partly
+// done, and either button completes one direction. Only the files that are set
+// aside are brought together: all stay aside when that part was over, else all
+// go back.
 func (e Exec) Recover(st *state.State) string {
 	j, ok := state.ReadJob(e.Dir)
 	if !ok {
@@ -272,6 +293,12 @@ func (e Exec) Recover(st *state.State) string {
 			a.OffPartly = true
 			if a.UnitsWere == nil {
 				a.UnitsWere = j.Units
+			}
+			over := j.Action == string(Off) && j.Step < len(j.Steps) && !slices.Contains(j.Steps[j.Step:], "aside")
+			if e.S != nil && !over {
+				for _, p := range e.S.AsideList(j.Addon) {
+					_ = e.S.Return(j.Addon, p) // what cannot go back now does with Switch on
+				}
 			}
 		}
 	}

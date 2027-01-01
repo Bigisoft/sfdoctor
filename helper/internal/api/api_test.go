@@ -199,6 +199,7 @@ type reply struct {
 	Count    int
 	Problems int
 	Steps    int
+	Unknown  int
 	Doctor   string
 	Stored   int64
 	Options  map[string]bool
@@ -219,8 +220,11 @@ type view struct {
 	ID, Name, State, Reason, Text, Installed, Previous, Copy, Step string
 	TestBuild                                                      bool   `json:"test_build"`
 	DescError                                                      string `json:"desc_error"`
+	Unchecked                                                      string
+	OffHint                                                        string `json:"off_hint"`
+	OffUnits                                                       bool   `json:"off_units"`
 	Files                                                          []string
-	Can                                                            struct{ Repair, Off, On, Back, Fetch, Again bool }
+	Can                                                            struct{ Repair, Off, On, Back, Fetch, Again, Dismiss bool }
 	Why                                                            []string
 }
 
@@ -837,8 +841,185 @@ func TestDamagedDoctorIsTold(t *testing.T) {
 func TestBrokenDescriptionIsTold(t *testing.T) {
 	p := newPhone(t)
 	p.write(p.d.Dirs.Desc.Own+"/good.json", `{"format":2}`)
-	if g := p.ask("Check").addon("good"); g.DescError != "newer" || g.State != "fine" || g.Can.Off {
+	if g := p.ask("Check").addon("good"); g.DescError != "newer" || g.State != "unknown" || g.Can.Off {
+		t.Errorf("none of its checks could run: %+v", g)
+	}
+	p.f.On([]string{"rpm", "-V", "good"}, run.Result{Exit: 1, Out: "missing     /usr/share/good/a\n"})
+	if g := p.ask("Check").addon("good"); g.State != "problem" || g.Reason != "files" {
 		t.Errorf("%+v", g)
+	}
+}
+
+func TestWhatCannotBeCheckedIsNotFine(t *testing.T) {
+	p := newPhone(t)
+	p.ask("Check")
+	p.f.On([]string{"/usr/bin/good", "check"}, run.Result{TimedOut: true})
+	p.fp = "2"
+	p.installed(line("good-1-1.noarch"), "other|3|1|noarch|other-3.src.rpm|oo|o|5\n")
+	r := p.ask("Check")
+	g := r.addon("good")
+	if g.State != "unknown" || g.Reason != "" || !strings.Contains(g.Unchecked, "/usr/bin/good") || g.Can.Repair || !g.Can.Off ||
+		r.Unknown != 1 || r.Problems != 0 || r.Addons[0].ID != "good" {
+		t.Errorf("%+v", r)
+	}
+	if st := state.Load(p.d.StateDir).Addons["good"]; !strings.Contains(st.LastFineOn, "home=1") {
+		t.Errorf("it counts as seen fine on the new system: %+v", st)
+	}
+	p.units(down) // what is known to be wrong goes first
+	if g = p.ask("Check").addon("good"); g.State != "problem" || g.Reason != "unit" || g.Unchecked == "" {
+		t.Errorf("%+v", g)
+	}
+}
+
+// Without an answer from the home screen's bus there is no button, and the
+// step must not wait for the next start of the phone.
+func TestStepWithoutARestartButtonCanBeDismissed(t *testing.T) {
+	p := newPhone(t)
+	p.switchOff()
+	g := p.ask("Status").addon("good")
+	if g.Step != "home" || g.Can.Dismiss {
+		t.Errorf("there is a button: %+v", g)
+	}
+	p.refused("notoffered", "Dismiss", "good")
+	p.d.SessionBus = func(*run.User) (platform.Bus, func(), error) { return nil, nil, errors.New("closed") }
+	p.dr = New(p.d)
+	r := p.ask("Check")
+	if g = r.addon("good"); g.Step != "home" || !g.Can.Dismiss || strings.Join(r.Restart, " ") != "sound" {
+		t.Errorf("%+v %v", g, r.Restart)
+	}
+	p.sys.call = "active" // nothing on the phone changes: no reason to wait
+	r = p.ask("Dismiss", "good")
+	if !r.OK {
+		t.Errorf("%+v", r)
+	}
+	r = p.ask("Check")
+	if g = r.addon("good"); g.Step != "" || g.State != "off" || g.Can.Dismiss || r.History[0].Action != "dismiss" {
+		t.Errorf("%+v %+v", g, r.History)
+	}
+	p.refused("notoffered", "Dismiss", "good")
+	p.refused("unknown", "Dismiss", "nobody")
+}
+
+// When the service does not say when it started, a restart from here counts.
+func TestRestartFromHereEndsTheStep(t *testing.T) {
+	p := newPhone(t)
+	p.f.On([]string{"systemctl", "--user", "show", "screen.service"}, run.Result{Exit: 1})
+	if g := p.switchOff().addon("good"); g.Step != "home" || !g.Can.Dismiss {
+		t.Errorf("a restart from Settings would not be seen: %+v", g)
+	}
+	p.f.On([]string{"systemctl", "--user", "restart", "screen.service"}, run.Result{Exit: 1})
+	if g := p.done("Restart", "home").addon("good"); g.Step != "home" {
+		t.Errorf("it did not restart: %+v", g)
+	}
+	p.f.On([]string{"systemctl", "--user", "restart", "screen.service"}, run.Result{})
+	if g := p.done("Restart", "home").addon("good"); g.Step != "" {
+		t.Errorf("%+v", g)
+	}
+}
+
+func TestSwitchOnAfterTheStateWasLost(t *testing.T) {
+	p := newPhone(t)
+	p.switchOff()
+	lose := func() {
+		must(t, os.WriteFile(p.d.StateDir+"/state.json", []byte("{"), 0600))
+		p.dr = New(p.d)
+	}
+	lose()
+	r := p.ask("Check")
+	if g := r.addon("good"); g.State != "off" || !g.Can.On || g.Can.Off || r.Problems != 0 {
+		t.Errorf("its units are off: %+v", g)
+	}
+	n := len(p.f.Calls)
+	p.f.Do([]string{"systemctl", "start"}, func(run.Cmd) run.Result { p.units(running); return run.Result{} })
+	p.f.Do([]string{"/usr/bin/good"}, func(run.Cmd) run.Result {
+		p.f.On([]string{"/usr/bin/good", "check"}, run.Result{})
+		return run.Result{}
+	})
+	if g := p.done("SwitchOn", "good").addon("good"); g.State != "step" || g.Can.On {
+		t.Errorf("%+v", g)
+	}
+	if got := p.f.Calls[n:]; len(p.f.Seen("systemctl", "enable", "good.service")) != 1 || len(p.f.Seen("systemctl", "--global", "enable", "good-user.service")) != 1 {
+		t.Errorf("%v", got)
+	}
+
+	// or only a file is still aside
+	f := t.TempDir() + "/x.conf"
+	must(t, os.WriteFile(f, nil, 0644))
+	must(t, p.dr.store.Aside("good", f))
+	lose()
+	if g := p.ask("Check").addon("good"); g.State != "problem" || g.Reason != "part" || !g.Can.On || !g.Can.Off || g.Can.Repair {
+		t.Errorf("%+v", g)
+	}
+	p.done("SwitchOn", "good")
+	if away(f) {
+		t.Error("the file is not back")
+	}
+}
+
+func TestForgetIsLogged(t *testing.T) {
+	p := newPhone(t)
+	p.ask("Check")
+	p.installed(line("good-1-1.noarch"))
+	p.ask("Check")
+	if r := p.done("Forget", "other"); len(r.History) != 1 || r.History[0].Action != "forget" || r.History[0].Addon != "Another" {
+		t.Errorf("%+v", r.History)
+	}
+	if l := state.Load(p.d.StateDir).History; len(l) != 1 {
+		t.Errorf("not on the disk: %+v", l)
+	}
+}
+
+func TestOffHintIsTrue(t *testing.T) {
+	p := newPhone(t)
+	if g := p.ask("Check").addon("good"); g.OffHint != "" || g.OffUnits {
+		t.Errorf("it puts files back: %+v", g)
+	}
+	p.write(p.d.Dirs.Desc.Own+"/good.json", `{"format":1,"package":"good","off":{"run":[["/usr/bin/good","restore"]],"hint":"It rests."},"on":{}}`)
+	if g := p.ask("Check").addon("good"); g.OffHint != "It rests." || g.OffUnits {
+		t.Errorf("its own words: %+v", g)
+	}
+	p.write(p.d.Dirs.Desc.Own+"/good.json", `{"format":1,"package":"good","off":{},"on":{}}`)
+	if g := p.ask("Check").addon("good"); g.OffHint != "" || !g.OffUnits {
+		t.Errorf("only units, described: %+v", g)
+	}
+	must(t, os.Remove(p.d.Dirs.Desc.Own+"/good.json"))
+	if g := p.ask("Check").addon("good"); !g.Can.Off || !g.OffUnits {
+		t.Errorf("only units, not described: %+v", g)
+	}
+}
+
+// A private add-on has a line in the registry, too, but no release to see.
+func TestFetchFindsNothing(t *testing.T) {
+	p := newPhone(t)
+	p.ask("Check")
+	p.rel.err = fetch.ErrNotThere
+	r := p.done("FetchCopy", "good")
+	if g := r.addon("good"); r.Result.OK || r.Result.Code != "absent" || g.Copy != "absent" || g.Can.Fetch {
+		t.Errorf("%+v %+v", r.Result, g)
+	}
+}
+
+func TestNotificationGoesWhenNothingIsWrong(t *testing.T) {
+	p := newPhone(t)
+	n := make(chan uint32, 9)
+	p.d.Withdraw = func(u *run.User) { n <- u.UID }
+	p.dr = New(p.d)
+	p.ask("Status")
+	p.f.On([]string{"/usr/bin/good", "check"}, run.Result{Exit: 1})
+	p.ask("Check")
+	time.Sleep(50 * time.Millisecond)
+	if len(n) != 0 {
+		t.Error("something is wrong, or nobody has checked")
+	}
+	p.f.On([]string{"/usr/bin/good", "check"}, run.Result{})
+	p.ask("Check")
+	select {
+	case u := <-n:
+		if u != 100000 {
+			t.Errorf("as %d", u)
+		}
+	case <-time.After(5 * time.Second):
+		t.Error("it stays")
 	}
 }
 
@@ -868,11 +1049,11 @@ func TestHalfAPackageListIsNoAnswer(t *testing.T) {
 
 func TestStatusOrderAndCounts(t *testing.T) {
 	l := []AddonView{{Name: "b", State: "fine"}, {Name: "A", State: "fine"}, {Name: "z", State: "problem"}, {Name: "off", State: "off"},
-		{Name: "gone", State: "gone"}, {Name: "step", State: "step"}, {Name: "c", State: "problem"}}
+		{Name: "gone", State: "gone"}, {Name: "step", State: "step"}, {Name: "who", State: "unknown"}, {Name: "c", State: "problem"}}
 	text := StatusJSON(Status{Addons: l, History: []Done{{}}})
 	var keys map[string]json.RawMessage // the app reads them in exactly this spelling
 	must(t, json.Unmarshal([]byte(text), &keys))
-	for _, k := range []string{"ok", "checked", "why", "os", "count", "problems", "steps", "doctor", "stored", "options", "history", "restart", "look_only", "addons"} {
+	for _, k := range []string{"ok", "checked", "why", "os", "count", "problems", "steps", "unknown", "doctor", "stored", "options", "history", "restart", "look_only", "addons"} {
 		if keys[k] == nil {
 			t.Errorf("no %s in %s", k, text)
 		}
@@ -888,7 +1069,7 @@ func TestStatusOrderAndCounts(t *testing.T) {
 	for _, a := range r.Addons {
 		got = append(got, a.Name)
 	}
-	if strings.Join(got, " ") != "c z gone step off A b" || r.Problems != 3 || r.Steps != 1 || r.Count != 7 || !r.OK {
+	if strings.Join(got, " ") != "c z gone step who off A b" || r.Problems != 3 || r.Steps != 1 || r.Unknown != 1 || r.Count != 8 || !r.OK {
 		t.Errorf("%v %+v", got, r)
 	}
 }

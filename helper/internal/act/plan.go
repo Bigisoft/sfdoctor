@@ -174,6 +174,26 @@ func CanSwitchOff(a addon.Addon, res check.Result) bool {
 	return a.Source == desc.None && a.DescError == "" && len(units) > 0
 }
 
+// SwitchedOff lists the units to start again when the state does not say that
+// this add-on is switched off, but all its units are: the state was lost, or
+// somebody has done it by hand. One unit that is on or that nobody can judge,
+// or one described check that is fine, and there is no such list.
+func SwitchedOff(a addon.Addon, res check.Result) []state.UnitWas {
+	if !CanSwitchOff(a, res) || res.Passed > 0 {
+		return nil
+	}
+	var l []state.UnitWas
+	for _, u := range working(a, res) {
+		if u.Enabled || u.Running() {
+			return nil
+		}
+		if u.Disabled && u.Stays {
+			l = append(l, state.UnitWas{Name: u.Name, User: u.User, Enabled: true, Active: true})
+		}
+	}
+	return l
+}
+
 func (e Exec) planOn(a addon.Addon, res check.Result, st *state.AddonState) []Step {
 	var l []Step
 	if e.S != nil {
@@ -181,7 +201,11 @@ func (e Exec) planOn(a addon.Addon, res check.Result, st *state.AddonState) []St
 			l = append(l, Step{Kind: "return", Path: p})
 		}
 	}
-	for _, u := range st.UnitsWere {
+	units := st.UnitsWere
+	if !st.Off && !st.OffPartly {
+		units = SwitchedOff(a, res)
+	}
+	for _, u := range units {
 		// one that an update took away is not missed
 		if slices.ContainsFunc(res.Units, func(x check.Unit) bool { return x.Name == u.Name && x.User == u.User }) {
 			l = append(l, Step{Kind: "unit-on", Unit: u})

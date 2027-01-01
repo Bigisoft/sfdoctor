@@ -26,6 +26,12 @@ func show(file, active, typ, restart string) run.Result {
 		file, active, typ, restart)}
 }
 
+func ended(restart, result, when string) run.Result {
+	r := show("enabled", "inactive", "simple", restart)
+	r.Out += "Result=" + result + "\nExecMainExitTimestampMonotonic=" + when + "\n"
+	return r
+}
+
 func TestUnitRules(t *testing.T) {
 	for _, c := range []struct {
 		name, unit string
@@ -36,6 +42,11 @@ func TestUnitRules(t *testing.T) {
 		{"starting", "a.service", show("enabled", "activating", "notify", "always"), false},
 		{"stopped", "a.service", show("enabled", "inactive", "simple", "always"), true},
 		{"stopped, restarts on failure", "a.service", show("enabled", "inactive", "simple", "on-failure"), true},
+		{"ended by itself, restarts on failure", "a.service", ended("on-failure", "success", "77"), false},
+		{"ended badly", "a.service", ended("on-failure", "exit-code", "77"), true},
+		{"was never started, restarts on failure", "a.service", ended("on-failure", "success", "0"), true},
+		{"ended by itself, should always run", "a.service", ended("always", "success", "77"), true},
+		{"ended by itself, restarts on success", "a.service", ended("on-success", "success", "77"), true},
 		{"failed", "a.service", show("enabled", "failed", "simple", "always"), true},
 		{"failed for this start only", "a.service", show("enabled-runtime", "failed", "simple", "always"), true},
 		{"switched off", "a.service", show("disabled", "inactive", "simple", "always"), false},
@@ -127,7 +138,7 @@ func TestNoSessionMeansNotJudged(t *testing.T) {
 	b.e.Session = nil
 	n := len(b.f.Seen("systemctl"))
 	r := Evaluate(ctx, b.addon, nil, b.e)
-	if len(r.Problems) != 0 || len(r.Notes) != 1 || r.Failed {
+	if len(r.Problems) != 0 || len(r.Unknown) != 1 || r.Failed {
 		t.Errorf("without: %+v", r)
 	}
 	if len(b.f.Seen("systemctl")) != n {
@@ -181,7 +192,7 @@ func TestDescribedCommand(t *testing.T) {
 		t.Errorf("%+v", r)
 	}
 	b.f.On([]string{"/usr/bin/a", "check"}, run.Result{Exit: -1, TimedOut: true})
-	if r = Evaluate(ctx, b.addon, nil, b.e); codes(r) != "check:c " {
+	if r = Evaluate(ctx, b.addon, nil, b.e); codes(r) != "" || len(r.Unknown) != 1 || r.Passed != 0 {
 		t.Errorf("a check that hangs: %+v", r)
 	}
 	if len(b.f.Seen("/usr/bin/a", "fix")) != 0 {
@@ -193,16 +204,20 @@ func TestCommandMustBelongToTheAddon(t *testing.T) {
 	b := newBench()
 	b.addon.Desc = described([]string{"/usr/sbin/reboot"})
 	b.f.On([]string{"rpm", "-qf"}, run.Result{Out: "systemd\n"})
-	if r := Evaluate(ctx, b.addon, nil, b.e); !strings.HasPrefix(codes(r), "description") || len(b.f.Seen("/usr/sbin/reboot")) != 0 {
+	unknown := func(r Result) bool {
+		return codes(r) == "" && len(r.Unknown) == 1 && strings.Contains(r.Unknown[0], "/usr/sbin/reboot") && r.Passed == 0 &&
+			len(b.f.Seen("/usr/sbin/reboot")) == 0
+	}
+	if r := Evaluate(ctx, b.addon, nil, b.e); !unknown(r) {
 		t.Errorf("%+v %v", r, b.f.Calls)
 	}
 	b.f.On([]string{"rpm", "-qf"}, run.Result{Out: "a\n"})
 	b.e.Trust = func(string) error { return errors.New("others can write it") }
-	if r := Evaluate(ctx, b.addon, nil, b.e); !strings.HasPrefix(codes(r), "description") || len(b.f.Seen("/usr/sbin/reboot")) != 0 {
+	if r := Evaluate(ctx, b.addon, nil, b.e); !unknown(r) {
 		t.Errorf("not trusted: %+v", r)
 	}
 	b.e.Trust = nil // then the real rule counts, and there is no such file
-	if r := Evaluate(ctx, b.addon, nil, b.e); !strings.HasPrefix(codes(r), "description") || len(b.f.Seen("/usr/sbin/reboot")) != 0 {
+	if r := Evaluate(ctx, b.addon, nil, b.e); !unknown(r) {
 		t.Errorf("default rule: %+v", r)
 	}
 }
@@ -269,7 +284,31 @@ func TestTextCheck(t *testing.T) {
 	if err := os.WriteFile(dir+"/b", []byte(levels(64)), 0644); err != nil {
 		t.Fatal(err)
 	}
-	if r := Evaluate(ctx, b.addon, nil, b.e); codes(r) != "" {
+	// what the add-on's own program left half done is not a table
+	if err := os.WriteFile(dir+"/b.new", []byte(levels(11)), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if r := Evaluate(ctx, b.addon, nil, b.e); codes(r) != "" || len(r.Unknown) != 0 || r.Passed != 1 {
 		t.Errorf("%+v", r)
+	}
+	if err := os.Symlink(dir+"/nowhere", dir+"/c"); err != nil {
+		t.Fatal(err)
+	}
+	if r := Evaluate(ctx, b.addon, nil, b.e); codes(r) != "" || len(r.Unknown) != 0 {
+		t.Errorf("a dead link: %+v", r)
+	}
+	if err := os.WriteFile(dir+"/large", make([]byte, maxSize+1), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if r := Evaluate(ctx, b.addon, nil, b.e); codes(r) != "" || len(r.Unknown) != 1 || r.Passed != 0 {
+		t.Errorf("one cannot be read: %+v", r)
+	}
+	// without a file that has the line there is nothing to judge
+	for _, files := range []string{dir + "/other", dir + "/none*", dir + "/folder"} {
+		c.Files = files
+		b.addon.Desc = desc.Description{Checks: []desc.Check{c}}
+		if r := Evaluate(ctx, b.addon, nil, b.e); codes(r) != "" || len(r.Unknown) != 1 || r.Passed != 0 {
+			t.Errorf("%s: %+v", files, r)
+		}
 	}
 }

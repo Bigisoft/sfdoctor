@@ -69,6 +69,8 @@ func newBench(t *testing.T) *bench {
 	f.On([]string{"systemctl"}, run.Result{})
 	b.units(running)
 	f.On([]string{"/usr/bin/good"}, run.Result{})
+	f.Do([]string{"/usr/bin/good", "restore"}, func(run.Cmd) run.Result { b.check(1); return run.Result{} })
+	f.Do([]string{"/usr/bin/good", "apply"}, func(run.Cmd) run.Result { b.check(0); return run.Result{} })
 	return b
 }
 
@@ -76,6 +78,8 @@ func (b *bench) units(s string) {
 	b.f.On([]string{"systemctl", "show"}, run.Result{Out: s})
 	b.f.On([]string{"systemctl", "--user", "show"}, run.Result{Out: s})
 }
+
+func (b *bench) check(exit int) { b.f.On([]string{"/usr/bin/good", "check"}, run.Result{Exit: exit}) }
 
 func (b *bench) pkg(file string) rpmq.Pkg {
 	i, err := rpmfile.Read("../../testdata/rpm/" + file + ".rpm")
@@ -441,8 +445,75 @@ func TestDoMarksUnfit(t *testing.T) {
 	}
 	b = newBench(t)
 	b.units("UnitFileState=enabled\nActiveState=failed\nType=simple\nRestart=always\n")
-	if out := b.do(Repair, badUnit); out.Code != "unfit" || b.st.Unfit != "" {
+	if out := b.do(Repair, badUnit); out.Code != "unit" || b.st.Unfit != "" {
 		t.Errorf("a service that does not start: %+v %+v", out, b.st)
+	}
+}
+
+func TestDoTellsAServiceThatDoesNotStart(t *testing.T) {
+	b := newBench(t)
+	b.f.On([]string{"systemctl", "start"}, run.Result{Exit: 1})
+	if out := b.do(Repair, badUnit); out.Code != "unit" || b.st.Unfit != "" {
+		t.Errorf("repair: %+v %+v", out, b.st)
+	}
+	// halfway through Switch on nothing is put back yet
+	b.st.Off, b.st.UnitsWere = true, []state.UnitWas{{Name: "good.service", Enabled: true, Active: true}}
+	if out := b.do(On); out.Code != "partly" || !b.st.OffPartly || b.st.Unfit != "" || len(b.asked("/usr/bin/good", "apply")) != 0 {
+		t.Errorf("on: %+v %+v", out, b.st)
+	}
+	// at its end it is on, but the service has ended again
+	b = newBench(t)
+	b.st.Off = true
+	b.units("UnitFileState=enabled\nActiveState=failed\nType=simple\nRestart=always\n")
+	if out := b.do(On); out.Code != "unit" || b.st.Off || b.st.OffPartly || b.st.Unfit != "" {
+		t.Errorf("on, at the end: %+v %+v", out, b.st)
+	}
+}
+
+func TestDoTellsWhatItCannotCheck(t *testing.T) {
+	for _, i := range []Intent{Repair, On} {
+		b := newBench(t)
+		b.st.Off = i == On
+		b.f.Do([]string{"/usr/bin/good", "apply"}, func(run.Cmd) run.Result { return run.Result{} })
+		b.f.On([]string{"/usr/bin/good", "check"}, run.Result{TimedOut: true})
+		out := b.do(i, badCheck)
+		if out.OK || out.Code != "unchecked" || out.After != "home" || b.st.Step != "home" || b.st.Unfit != "" || b.st.Off || b.st.OffPartly {
+			t.Errorf("%s: %+v %+v", i, out, b.st)
+		}
+	}
+}
+
+// An undo that leaves things alone also ends with status 0.
+func TestDoOffThatUndidNothing(t *testing.T) {
+	b := newBench(t)
+	b.f.Do([]string{"systemctl", "stop"}, func(run.Cmd) run.Result { b.units(stopped); return run.Result{} })
+	b.f.On([]string{"/usr/bin/good", "restore"}, run.Result{})
+	if out := b.do(Off); out.Code != "partly" || b.st.Off || !b.st.OffPartly {
+		t.Errorf("%+v %+v", out, b.st)
+	}
+}
+
+// The state file is lost, the units are still off.
+func TestPlanOnWithoutTheState(t *testing.T) {
+	b := newBench(t)
+	b.units(stopped)
+	if got, err := b.plan(On); err != nil || kinds(got) != "run recheck" {
+		t.Errorf("the rest of it works: %s %v", kinds(got), err)
+	}
+	b.check(1)
+	got, err := b.plan(On)
+	if err != nil || kinds(got) != "unit-on unit-on run recheck" || got[0].Unit != (state.UnitWas{Name: "good.service", Enabled: true, Active: true}) {
+		t.Errorf("%s %v", kinds(got), err)
+	}
+	b.e.Dir = t.TempDir()
+	b.f.On([]string{"systemctl", "start"}, run.Result{Exit: 1})
+	if out := b.e.Do(ctx, On, b.a, got, b.st); out.Code != "partly" || len(b.st.UnitsWere) != 2 {
+		t.Errorf("what is to be put back is known from now on: %+v %+v", out, b.st)
+	}
+	b = newBench(t)
+	b.f.On([]string{"systemctl", "show"}, run.Result{Out: stopped}) // one runs: no Switch off has done this
+	if got, err = b.plan(On); err != nil || kinds(got) != "run recheck" {
+		t.Errorf("%s %v", kinds(got), err)
 	}
 }
 
@@ -548,13 +619,42 @@ func TestDoStopsBetweenSteps(t *testing.T) {
 	}
 }
 
+// What is set aside ends up all in one place, the one the noted step says.
+func TestRecoverPutsAsideFilesInOnePlace(t *testing.T) {
+	all := []string{"unit-off", "aside", "aside", "recheck"}
+	for _, c := range []struct {
+		action string
+		step   int
+		steps  []string
+		aside  int
+	}{
+		{"off", 2, all, 0}, // one is aside, the other may be
+		{"off", 3, all, 2}, // both were
+		{"on", 1, []string{"return", "return", "unit-on", "recheck"}, 0},
+	} {
+		b := newBench(t)
+		dir := t.TempDir()
+		for _, n := range []string{"/x", "/y"} {
+			must(t, os.WriteFile(dir+n, []byte(n), 0644))
+			must(t, b.e.S.Aside("good", dir+n))
+		}
+		must(t, state.WriteJob(b.e.Dir, state.Job{Addon: "good", Action: c.action, Step: c.step, Steps: c.steps}))
+		st := state.Load(b.e.Dir)
+		b.e.Recover(&st)
+		l, _ := os.ReadDir(dir)
+		if n := len(b.e.S.AsideList("good")); n != c.aside || len(l) != 2-c.aside || !st.Of("good").OffPartly {
+			t.Errorf("%s at %d: %d aside, %d back", c.action, c.step, n, len(l))
+		}
+	}
+}
+
 func TestRecoverAfterInterruptedOff(t *testing.T) {
 	b := newBench(t)
 	f := filepath.Join(t.TempDir(), "x.conf")
 	must(t, os.WriteFile(f, nil, 0644))
 	must(t, b.e.S.Aside("good", f))
 	units := []state.UnitWas{{Name: "good.service", Enabled: true}}
-	must(t, state.WriteJob(b.e.Dir, state.Job{Addon: "good", Action: "off", Step: 1, Steps: []string{"unit-off", "aside", "recheck"}, Units: units}))
+	must(t, state.WriteJob(b.e.Dir, state.Job{Addon: "good", Action: "off", Step: 2, Steps: []string{"unit-off", "aside", "recheck"}, Units: units}))
 	tmp, err := b.e.S.Temp()
 	must(t, err)
 	tmp.Close()

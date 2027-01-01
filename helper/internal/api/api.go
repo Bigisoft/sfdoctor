@@ -43,6 +43,7 @@ type Deps struct {
 	Cgroup     func(pid uint32) (string, error)
 	Holders    func(socket string) ([]uint32, error)
 	Fetch      Fetcher
+	Withdraw   func(*run.User) // takes the notification away, nil: there is none
 	Platform   platform.Platform
 	Dirs       addon.Dirs
 	StateDir   string
@@ -214,7 +215,11 @@ func (o *Doctor) begin() {
 	o.ready = true
 	o.st = state.Load(o.d.StateDir)
 	_, _ = o.openStore()
-	act.Exec{S: o.store, Dir: o.d.StateDir, Save: o.save}.Recover(&o.st)
+	files := o.store
+	if o.lookOnly() {
+		files = nil // nothing is moved then
+	}
+	act.Exec{S: files, Dir: o.d.StateDir, Save: o.save}.Recover(&o.st)
 }
 
 func (o *Doctor) openStore() (string, error) {
@@ -290,6 +295,11 @@ func (o *Doctor) look(full bool) error {
 	slices.Sort(l.gone)
 	o.seen = l
 	if full {
+		if o.d.Withdraw != nil && l.session != nil && !slices.ContainsFunc(o.view(nil), func(v AddonView) bool {
+			return v.State == "problem" || v.State == "gone"
+		}) {
+			go o.d.Withdraw(l.session)
+		}
 		return o.save()
 	}
 	return nil
@@ -327,7 +337,8 @@ func (o *Doctor) remember(l *look) {
 		if useStore {
 			o.store.Rotate(a.ID, st, a.Members)
 		}
-		if len(faults(l.results[a.ID])) == 0 && !st.Off && !st.OffPartly && !st.Interrupted {
+		r := l.results[a.ID]
+		if len(r.Problems) == 0 && len(r.Unknown) == 0 && !st.Off && !st.OffPartly && !st.Interrupted {
 			st.LastFine, st.LastFineOn, st.Unfit = a.Main.VerRel(), l.print, ""
 		}
 	}
@@ -386,6 +397,13 @@ func restarted(was, is, boot string) bool {
 	return w != "" && i != "" && w != i
 }
 
+// stuck says whether nobody would notice that a step is done, or whether it
+// cannot be done from here: then it can be dismissed.
+func (o *Doctor) stuck(st *state.AddonState) bool {
+	was, _ := cut(st.StepMark, o.d.BootID)
+	return o.seen.units[st.Step] == "" || o.seen.marks[st.Step] == "" || was == ""
+}
+
 func cut(mark, boot string) (string, bool) {
 	if len(mark) > len(boot) && mark[:len(boot)] == boot && mark[len(boot)] == '/' {
 		return mark[len(boot)+1:], true
@@ -394,7 +412,7 @@ func cut(mark, boot string) (string, bool) {
 }
 
 func (o *Doctor) place(now map[busy.Reason]bool) place {
-	return place{store: o.store, now: now, print: o.seen.print, lookOnly: o.lookOnly()}
+	return place{store: o.store, now: now, print: o.seen.print, lookOnly: o.lookOnly(), stuck: o.stuck}
 }
 
 func (o *Doctor) view(now map[busy.Reason]bool) []AddonView {
@@ -454,7 +472,7 @@ func find(l []AddonView, id string) *AddonView {
 // change starts one of the changes of an add-on.
 func (o *Doctor) change(method, id string) string {
 	intent, ok := intents[method]
-	if (!ok && method != "FetchCopy" && method != "Forget") || !addon.ValidID(id) {
+	if (!ok && method != "FetchCopy" && method != "Forget" && method != "Dismiss") || !addon.ValidID(id) {
 		return o.no("unknown")
 	}
 	if o.job != nil {
@@ -484,7 +502,20 @@ func (o *Doctor) change(method, id string) string {
 			_ = o.store.Forget(id)
 		}
 		delete(o.st.Addons, id)
+		o.st.Log(state.Entry{When: o.now(), Action: "forget", Addon: v.Name})
 		o.seen.gone = slices.DeleteFunc(o.seen.gone, func(s string) bool { return s == id })
+		if o.save() != nil {
+			return o.no("disk")
+		}
+		go o.emit()
+		return o.started()
+	case "Dismiss": // changes nothing on the phone
+		if !v.Can.Dismiss {
+			return o.no("notoffered")
+		}
+		st := o.st.Of(id)
+		st.Step, st.StepMark = "", ""
+		o.st.Log(state.Entry{When: o.now(), Action: "dismiss", Addon: v.Name})
 		if o.save() != nil {
 			return o.no("disk")
 		}
@@ -547,7 +578,7 @@ func (o *Doctor) start(id, action, name string, do func(context.Context) ResultV
 		o.mu.Lock()
 		if r.Code != "stopped" {
 			if name != "" && r.Code != "disk" {
-				o.st.Log(state.Entry{When: o.now(), Action: action, Addon: name, Failed: !r.OK})
+				o.st.Log(state.Entry{When: o.now(), Action: action, Addon: name, Failed: !r.OK && r.Code != "unchecked"})
 			}
 			_ = o.look(true) // also saves; when it fails the old view stays
 			_ = o.save()
@@ -596,6 +627,12 @@ func (o *Doctor) restart(part string) string {
 				if code = "restart"; n == 0 {
 					break // the others follow only a restart that happened
 				}
+			} else if n == 0 { // no need to look for signs of it
+				for _, st := range o.st.Addons {
+					if st.Step == part {
+						st.Step, st.StepMark = "", ""
+					}
+				}
 			}
 		}
 		return ResultView{OK: code == "", Code: code}
@@ -627,7 +664,7 @@ func (o *Doctor) followers(l *look) []string {
 }
 
 // fetch gets the missing copies of one add-on. It returns "" or why not:
-// "offline", "wrong" or "space" with the bytes it takes.
+// "offline", "wrong", "absent" or "space" with the bytes it takes.
 func (o *Doctor) fetch(ctx context.Context, a addon.Addon, auto bool) (string, int64) {
 	// while it runs as a job nothing else touches the state; else the lock does
 	with := func(f func()) bool {
@@ -700,7 +737,10 @@ func (o *Doctor) fetch(ctx context.Context, a addon.Addon, auto bool) (string, i
 }
 
 func reason(err error) string {
-	for _, e := range []error{fetch.ErrNotThere, fetch.ErrNoDigest, fetch.ErrDigest, fetch.ErrTooBig} {
+	if errors.Is(err, fetch.ErrNotThere) {
+		return "absent" // nothing with this name can be seen there
+	}
+	for _, e := range []error{fetch.ErrNoDigest, fetch.ErrDigest, fetch.ErrTooBig} {
 		if errors.Is(err, e) {
 			return "wrong"
 		}

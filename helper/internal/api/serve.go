@@ -44,6 +44,7 @@ func (b bus) InstallAgain(s dbus.Sender, a string) (string, *dbus.Error) {
 	return b.ask(s, "InstallAgain", a)
 }
 func (b bus) Forget(s dbus.Sender, a string) (string, *dbus.Error)  { return b.ask(s, "Forget", a) }
+func (b bus) Dismiss(s dbus.Sender, a string) (string, *dbus.Error) { return b.ask(s, "Dismiss", a) }
 func (b bus) Restart(s dbus.Sender, p string) (string, *dbus.Error) { return b.ask(s, "Restart", p) }
 func (b bus) SetOption(s dbus.Sender, name string, on bool) (string, *dbus.Error) {
 	return b.ask(s, "SetOption", name, on)
@@ -142,7 +143,7 @@ func table(b bus, c *calls) map[string]interface{} {
 	}
 	return map[string]interface{}{"Status": plain(b.Status), "Check": plain(b.Check), "Repair": named(b.Repair),
 		"SwitchOff": named(b.SwitchOff), "SwitchOn": named(b.SwitchOn), "GoBack": named(b.GoBack), "FetchCopy": named(b.FetchCopy),
-		"InstallAgain": named(b.InstallAgain), "Forget": named(b.Forget), "Restart": named(b.Restart),
+		"InstallAgain": named(b.InstallAgain), "Forget": named(b.Forget), "Dismiss": named(b.Dismiss), "Restart": named(b.Restart),
 		"SetOption": func(s dbus.Sender, n string, on bool) (string, *dbus.Error) {
 			c.enter()
 			defer c.leave()

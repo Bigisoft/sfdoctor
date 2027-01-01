@@ -37,6 +37,7 @@ type Check struct {
 	Kind    string     `json:"kind"`
 	Run     []string   `json:"run"`
 	Files   string     `json:"files"`
+	Skip    string     `json:"skip"`
 	Select  string     `json:"select"`
 	Require string     `json:"require"`
 	Problem string     `json:"problem"`
@@ -51,6 +52,7 @@ type Switch struct {
 	Aside []string   `json:"aside"`
 	After string     `json:"after"`
 	Busy  []string   `json:"busy"`
+	Hint  string     `json:"hint"` // for off: what is said under the button
 }
 
 // Effects is what a reinstall needs afterwards and when it is refused.
@@ -154,7 +156,10 @@ func (d Description) check() error {
 		if len(s.Aside) > 16 || (name == "on" && len(s.Aside) > 0) {
 			return fmt.Errorf("%s: aside", name)
 		}
-		if err := errors.Join(commands(s.Run), paths("aside", s.Aside), after(s.After), busy(s.Busy)); err != nil {
+		if name == "on" && s.Hint != "" {
+			return errors.New("on: hint")
+		}
+		if err := errors.Join(commands(s.Run), paths("aside", s.Aside), after(s.After), busy(s.Busy), text("hint", s.Hint, maxText)); err != nil {
 			return fmt.Errorf("%s: %w", name, err)
 		}
 	}
@@ -170,7 +175,7 @@ func (d Description) check() error {
 func (c Check) check() error {
 	switch c.Kind {
 	case "command":
-		if c.Files != "" || c.Select != "" || c.Require != "" {
+		if c.Files != "" || c.Skip != "" || c.Select != "" || c.Require != "" {
 			return errors.New("a command has no files")
 		}
 		if err := command(c.Run); err != nil {
@@ -183,8 +188,10 @@ func (c Check) check() error {
 		if !filepath.IsAbs(c.Files) || filepath.Clean(c.Files) != c.Files {
 			return fmt.Errorf("files %q", c.Files)
 		}
-		if _, err := filepath.Match(c.Files, "/"); err != nil {
-			return err
+		for _, p := range []string{c.Files, c.Skip} {
+			if _, err := filepath.Match(p, "/"); err != nil {
+				return err
+			}
 		}
 		for _, e := range []string{c.Select, c.Require} {
 			if e == "" {

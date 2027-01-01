@@ -8,6 +8,7 @@
       "id": "levels",
       "kind": "text",
       "files": "/var/lib/nemo-pulseaudio-parameters/algs/mainvolume/*",
+      "skip": "*.*",
       "select": "^x-nemo\\.mainvolume\\.media",
       "require": "^x-nemo\\.mainvolume\\.media = \"(\\d+:-?\\d+,){63}\\d+:-?\\d+\"",
       "problem": "The volume has fewer steps again.",
