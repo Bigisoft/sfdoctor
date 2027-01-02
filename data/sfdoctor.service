@@ -1,0 +1,11 @@
+[Unit]
+Description=Add-on doctor: looks at the add-ons and repairs them
+# started by the system bus when the app asks; ends by itself after a minute
+
+[Service]
+Type=dbus
+BusName=org.sfdoctor
+ExecStart=/usr/bin/sfdoctor serve
+# a step that runs comes to its end first
+KillMode=mixed
+TimeoutStopSec=180

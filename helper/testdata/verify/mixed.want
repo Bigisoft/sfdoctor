@@ -1,0 +1,6 @@
+/usr/share/x/page.qml missing
+/usr/share/doc/x/README missing
+/usr/share/x/with space.qml content
+/usr/lib64/a.so link
+needs libfoo.so.1()(64bit)
+needs home-screen >= 3

@@ -1,0 +1,6 @@
+dist/
+rpmbuild/
+src/
+.serena/
+.superpowers/
+helper/sfdoctor

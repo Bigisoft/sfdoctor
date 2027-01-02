@@ -1,0 +1,40 @@
+{
+  "format": 1,
+  "package": "sfvolume",
+  "name": "Volume",
+  "watch": ["droid-config-jp2601-pulseaudio-settings", "jolla-settings-system"],
+  "checks": [
+    {
+      "id": "levels",
+      "kind": "text",
+      "files": "/var/lib/nemo-pulseaudio-parameters/algs/mainvolume/*",
+      "skip": "*.*",
+      "select": "^x-nemo\\.mainvolume\\.media",
+      "require": "^x-nemo\\.mainvolume\\.media = \"(\\d+:-?\\d+,){63}\\d+:-?\\d+\"",
+      "problem": "The volume has fewer steps again.",
+      "repair": [["/usr/libexec/sfvolume/sfvolume-tables", "apply"]],
+      "after": "sound",
+      "unfit": "The volume steps do not fit this sound version."
+    },
+    {
+      "id": "ringtone",
+      "kind": "command",
+      "run": ["/usr/libexec/sfvolume/sfvolume-ringtone", "check"],
+      "problem": "The ringtone volume moves in big steps again.",
+      "repair": [["/usr/libexec/sfvolume/sfvolume-ringtone", "apply"]],
+      "after": "",
+      "unfit": "The ringtone volume steps do not fit this Settings version."
+    }
+  ],
+  "off": {
+    "run": [["/usr/libexec/sfvolume/sfvolume-tables", "restore"], ["/usr/libexec/sfvolume/sfvolume-ringtone", "restore"]],
+    "after": "sound",
+    "busy": ["bluetooth_audio"]
+  },
+  "on": {
+    "run": [["/usr/libexec/sfvolume/sfvolume-tables", "apply"], ["/usr/libexec/sfvolume/sfvolume-ringtone", "apply"]],
+    "after": "sound",
+    "busy": ["bluetooth_audio"]
+  },
+  "reinstall": { "after": "", "busy": ["bluetooth_audio"] }
+}

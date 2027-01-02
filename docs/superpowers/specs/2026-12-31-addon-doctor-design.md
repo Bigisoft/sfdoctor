@@ -74,6 +74,7 @@ A QML app plus a small root helper, in its own public repository, released like 
 | App `sailfish-qml sfdoctor` (pure QML, Silica, `Nemo.DBus`) | the user | when opened | the approved screens |
 | Helper `/usr/bin/sfdoctor` (Go, static) | root | started by the system bus on the first call, exits after 60 s without work | checks, repairs, saved copies |
 | `sfdoctor after-boot` (same binary) | the user | once per session start, 2 minutes after the session is up, from a user timer | finds out whether the system changed, asks the helper for a check, posts the notification |
+| `sfdoctor withdraw` (same binary) | the user | started by the helper after a check that found nothing wrong | takes the notification away |
 | `sfdoctor leave` (same binary) | root | when the doctor's package is removed | switches everything on again that it switched off |
 | Data in `/usr/share/sfdoctor/` | - | read by the helper | platform description, built-in add-on descriptions |
 
@@ -138,12 +139,12 @@ A package may ship `/usr/share/sfdoctor/addons.d/<package>.json`. It tells the d
 | `name` | Shown name; wins over the registry's name. Plain text, at most 40 characters. |
 | `watch` | Packages whose update can undo this add-on. Their versions are part of the "did the system change" fingerprint (section 9). |
 | `claims` | Files of other packages that this add-on changes on purpose. A content difference in a claimed file is not reported for the owner while the claiming add-on is switched on. A missing file is always reported. |
-| `checks[].kind` | `command` (exit status 0 means fine) or `text` (every file matching `files` that contains `select` must contain `require`; Go regular expressions, linear time). |
+| `checks[].kind` | `command` (exit status 0 means fine) or `text` (every file matching `files` that contains `select` must contain `require`; Go regular expressions, linear time; file names matching `skip` are left out). A check that cannot run, takes too long, or finds no file with `select` is no "fine": the add-on then shows `Could not be checked`. |
 | `checks[].problem`, `unfit` | Plain sentences shown to the user, at most 160 characters. |
 | `checks[].repair` | Commands that put it right, tried in order. When the check still fails afterwards, the add-on is shown as not fitting. |
 | `after` | `""`, `"home"` or `"sound"`: what must restart before the change shows. The doctor never restarts it on its own. |
-| `busy` | Moments at which the action is refused: `recording`, `playback`, `bluetooth_audio`. A phone call refuses every change, always. |
-| `off`, `on` | Commands to run, files to set aside (`aside`: moved into the doctor's store and moved back at Switch on), in addition to the unit handling of 7.2. An add-on with a description but without `off` cannot be switched off here, and its page says so. |
+| `busy` | Moments at which the action is refused: `recording`, `playback`, `bluetooth_audio`. A phone call refuses every change, always, and so does a call state that cannot be read. |
+| `off`, `on` | Commands to run, files to set aside (`aside`: moved into the doctor's store and moved back at Switch on), in addition to the unit handling of 7.2. `off.hint` is a plain sentence for under the button, at most 160 characters, when the usual one is not true. An add-on with a description but without `off` cannot be switched off here, and its page says so. |
 | `reinstall` | What a reinstall or Go back needs afterwards and when it is refused. |
 | `follows` | `"sound"`: this add-on's user units must be started again after the sound service restarts. |
 
@@ -177,7 +178,7 @@ Platform knowledge (names that Sailfish itself defines and that cannot be found 
 | Top bar (sfbar) | files; `sfbar-apply check` | `sfbar-apply`; reinstall | `sfbar-apply restore` / `sfbar-apply`. Needs home screen restart to show. | patch is taken out and put in again and is "on trial" until the next phone start (its own guard); needs home screen restart to show | call |
 | Compact top menu (sfmenu) | files; `sfmenu-apply check` | `sfmenu-apply apply`; reinstall | `sfmenu-apply restore` / `apply`. Needs home screen restart. | triggers re-apply; nothing restarts | call |
 | Volume (sfvolume) | files; `sfvolume-ringtone check`; text check: every media volume table has 64 levels; `sfvolume-bt.service` | `sfvolume-tables apply`, `sfvolume-ringtone apply`; reinstall; start service | `sfvolume-tables restore`, `sfvolume-ringtone restore`, stop and disable the service / the reverse. Tables take effect when the sound service next starts. | Bluetooth volume service restarts and sends the level to connected headphones once more (volume may jump) | call, Bluetooth audio connected |
-| Equalizer (sfeq) | files; `sfeq.service` (user); `sfeq-bt-forget.path` | reinstall; start service | `sfeq-session stop` (moves streams off the equalizer), disable the units / the reverse and `sfeq-session start`. Setting its sound config files aside, so that the next start of the sound service is Jolla's own, is added only after the phone test (section 13). The loaded module is never touched: it stays, unused, until the sound service next starts. | its session service restarts; if the plug-in changed, the new one is loaded beside the old and streams move (short break in sound) | call, recording, playback, Bluetooth audio connected |
+| Equalizer (sfeq) | files; `sfeq.service` (user); `sfeq-bt-forget.path` | reinstall; start service | `sfeq-session stop` (moves streams off the equalizer), disable the units / the reverse and `sfeq-session start`. Only its service moves streams to the equalizer, so after the next start of the sound service its module is loaded again but unused; its changes for app calls stay until it is removed, and the hint says so. Setting its sound config files aside, so that the next start of the sound service is Jolla's own, is added only after the phone test (section 13). The loaded module is never touched: it stays, unused. | its session service restarts; if the plug-in changed, the new one is loaded beside the old and streams move (short break in sound) | call, recording, playback, Bluetooth audio connected |
 | Flashlight (sftorch) | files; `sftorch.service` | reinstall; start service | stop and disable the service (this puts the power key back), `sftorch restore` / start | service restarts; a lit flashlight may go out | call |
 | Alarm keys (sfalarmkeys) | files; service | reinstall; start | stop and disable / enable and start | service restarts | call |
 | Wallhaven (sfwallhaven) | files; user service | reinstall; start | stop in the session and disable for all users / reverse | service restarts | call |
@@ -202,16 +203,17 @@ Things the doctor can never do, by construction: unload a sound module, restart 
 | `problem` | 1 | reason (below) | yes |
 | `gone` | 1 | "No longer installed" | yes |
 | `step` | 2 | "Restart the home screen to finish" / "Restart the sound to finish" | no |
-| `off` | 3 | "Switched off by you" | no |
-| `fine` | 4 | (name only) | no |
+| `unknown` | 3 | "Could not be checked" (a check could not run, or its description does not count) | no, but never "Everything works" |
+| `off` | 4 | "Switched off by you" (also when the state was lost and all its units are off) | no |
+| `fine` | 5 | (name only) | no |
 
 Within a group: alphabetical by shown name.
 
 ### 9.3 First page
 
 - Header: `Add-on doctor`
-- Sentence: `Everything works` / `1 add-on needs repair` / `%n add-ons need repair` / `1 step is left` / `%n steps are left` / `Checking...` / `Could not check`
-- Under it: `%n add-ons, checked just now` / `... checked %n minutes ago` / `... checked today at %time` / `... checked on %date` / `Checked after the system update` (when the last check was that one). With `Could not check`: `Add-on doctor's own helper does not answer. Install Add-on doctor again.`
+- Sentence: `Everything works` / `1 add-on needs repair` / `%n add-ons need repair` / `1 step is left` / `%n steps are left` / `1 add-on could not be checked` / `%n add-ons could not be checked` / `Checking...` / `Could not check`
+- Under it: `%n add-ons, checked just now` / `... checked %n minutes ago` / `... checked today at %time` / `... checked on %date` / `Checked after the system update` (when the last check was that one). With `Could not check`, by what went wrong: `Add-on doctor's own helper does not answer. Install Add-on doctor again.` / `The package database gives no answer. Try again in a minute.` / `Only the person using the phone can ask Add-on doctor.` A helper that is only slow is waited for (`Checking...`), at most about five minutes.
 - Pull-down: `Check again`, `Settings`
 - One-line reasons:
   - `Some of its files are changed or missing`
@@ -233,16 +235,18 @@ Top to bottom, each block only when it applies:
    - `It needs parts that this Sailfish version (%1) does not have. It was made for an older version.`
    - `It is no longer installed. A system update or another program removed it.`
    - Fine: `Nothing is wrong.`
+   - Not checked: `Could not be checked.` and `One of its checks gave no answer: %1`
 2. Button `Repair`. Under it: `Takes a few seconds.` plus, by `after`: `It shows again after the home screen restarts, and you choose when.` / `It takes effect after the sound restarts, and you choose when.`
    - When Repair needs a copy that is not there: no button; `No copy of version %1 is saved, so it cannot be installed again from here.` and, for a public add-on, button `Fetch the copy now`.
    - Not fitting: no Repair; `This add-on does not fit Sailfish OS %1. Until a new version of it comes out you can switch it off.` and button `Try again` (small) next to `Switch off`.
    - `gone`: buttons `Install again` and `Forget it`.
-3. Refusals, in place of the action's hint: `Not now: a call is active.` / `Not now: something is recording.` / `Not now: music is playing. Pause it first.` / `Not now: Bluetooth headphones are connected. Disconnect them first.` / `Not now: the phone is installing something else. Try again in a minute.` / `Not now: Add-on doctor is busy with %1.` / `Not now: I cannot tell whether sound is in use.`
+3. Refusals, in place of the action's hint: `Not now: a call is active.` / `Not now: something is recording.` / `Not now: music is playing. Pause it first.` / `Not now: Bluetooth headphones are connected. Disconnect them first.` / `Not now: the phone is installing something else. Try again in a minute.` / `Not now: Add-on doctor is busy with %1.` / `Not now: I cannot tell whether sound is in use.` / `Not now: I cannot tell whether a call is active.`
 4. After a change: check mark, `Repaired.` / `Repaired. One step is left.` / `Switched off.` / `Switched on.` / `Went back to %1.` / `That did not work: %1` (one sentence from the table in section 11).
    - Step home: `Restart the home screen to finish. This closes your open apps. The phone stays on.` Buttons `Restart home screen`, `Later`.
+   - Without a restart button (the service was not found): `It cannot be restarted from here.`, for home also the sentence from section 11. Whenever the helper could not notice that the step was done, a button `I have done it` takes the step away.
    - Step sound: `Restart the sound to finish. Sound stops for a few seconds. The phone stays on.` Buttons `Restart sound`, `Later`.
 5. Section `Version`: rows `Installed` `%1`, `Previous` `%1` or `none saved`; a test build shows as `test build of %date`. Button `Go back to %1` (with a 5 second undo bar: `Going back to %1`). Under it when the installed copy is missing: `No copy of %1 is saved yet.`
-6. Section `Not using it?`: button `Switch off` (5 second undo bar: `Switching off`), under it `Puts Jolla's own files back. Your settings stay.` plus the description's consequence by `after`. When off: section `Switched off`, button `Switch on`. When not possible: the sentence from 7.3 or section 8.
+6. Section `Not using it?`: button `Switch off` (5 second undo bar: `Switching off`), under it `Puts Jolla's own files back. Your settings stay.` (the description's `hint` instead, if it has one; `Stops its background service. Your settings stay.` when there is nothing but units to switch off) plus the description's consequence by `after`. When off: section `Switched off`, button `Switch on`. When not possible: the sentence from 7.3 or section 8.
 
 ### 9.5 Notification
 
@@ -251,7 +255,8 @@ Only after the after-update check, only when at least one add-on is in a problem
 - Title: `%1 needs repair` (one) / `%n add-ons need repair`
 - Body: `Sailfish OS was updated. Tap to look.`
 - Tap opens the app (on the add-on's page when it is one).
-- It is taken away when a later check finds no problem.
+- It is taken away when a later check finds no problem, also one in the app.
+- When the home screen does not take it, it is sent again every 5 seconds for 2 minutes.
 
 ### 9.6 Settings page
 
@@ -264,7 +269,7 @@ Only after the after-update check, only when at least one add-on is in a problem
 
 The helper installs packages as root. Everything below exists to make sure it can only ever do a short, fixed list of things, whoever asks.
 
-**Interface.** System bus, name `org.sfdoctor`, path `/org/sfdoctor`, interface `org.sfdoctor`. Every method returns one JSON text. Methods: `Status()`, `Check()`, `Repair(addon)`, `SwitchOff(addon)`, `SwitchOn(addon)`, `GoBack(addon)`, `FetchCopy(addon)`, `InstallAgain(addon)`, `Forget(addon)`, `Restart(part)`, `SetOption(name, on)`. Signal `Changed()` without content: "ask `Status()` again".
+**Interface.** System bus, name `org.sfdoctor`, path `/org/sfdoctor`, interface `org.sfdoctor`. Every method returns one JSON text. Methods: `Status()`, `Check()`, `Repair(addon)`, `SwitchOff(addon)`, `SwitchOn(addon)`, `GoBack(addon)`, `FetchCopy(addon)`, `InstallAgain(addon)`, `Forget(addon)`, `Dismiss(addon)` (takes a step away that cannot be done from here or whose end cannot be noticed; changes nothing on the phone), `Restart(part)`, `SetOption(name, on)`. Signal `Changed()` without content: "ask `Status()` again".
 
 **Who may call.** The bus policy lets only root own the name. The helper asks the bus for the caller's user id on every call and accepts only the user of the active session on the phone's own screen (and root). Sandboxed Sailfish apps and Android apps cannot reach the name at all (to be confirmed on the phone, section 13). That leaves programs the user runs outside a sandbox, which can already do as the user everything short of root.
 
@@ -287,7 +292,7 @@ The doctor therefore never puts anything on the phone that was not installed on 
 
 **Other package operations.** Before any change: no system update marker, no transaction in the package manager, `rpm -U --test` passes. `rpm` then takes its own lock. One job at a time in the helper; a second request gets `busy`.
 
-**Interruption.** Before every step the helper writes `/var/lib/sfdoctor/job.json` (write, sync, rename). The job belongs to the helper, not to the app: closing the app does not stop it. The service is stopped by systemd only after the running step ends (stop timeout 180 s). If the helper starts and finds a job file, the last job did not finish (power loss): it removes temporary files, puts set-aside files into a consistent place (all back, or all aside, whichever the recorded step says), runs a check, and shows `The last repair was interrupted` for that add-on with Repair available. A package that the database lists twice after a broken transaction is a problem state with Repair = reinstall.
+**Interruption.** Before every step the helper writes `/var/lib/sfdoctor/job.json` (write, sync, rename). The job belongs to the helper, not to the app: closing the app does not stop it. The service is stopped by systemd only after the running step ends (stop timeout 180 s). If the helper starts and finds a job file, the last job did not finish (power loss): it removes temporary files, puts set-aside files into a consistent place (all stay aside when the recorded step of a Switch off is behind that part, else all go back; not in look-only mode), and shows `The last repair was interrupted` for that add-on with Repair available. A package that the database lists twice after a broken transaction is a problem state with Repair = reinstall.
 
 **Looking only.** While the file `/etc/sfdoctor/look-only` exists (only root can create it), the helper checks and reports but refuses every change and fetches nothing. It is how the first install on a phone is done, and a way to keep the doctor as a pure checker.
 
@@ -300,22 +305,29 @@ The doctor therefore never puts anything on the phone that was not installed on 
 | What happens | What the user sees | What the helper does |
 |---|---|---|
 | No network when a copy is wanted | `No copy of %1 is saved yet.` | nothing; tries again at a later open, at most once per hour |
-| Asset missing, digest wrong, not the installed package | `The package on GitHub is not the one installed here, so no copy was saved.` | deletes the download; no retry for this version |
+| No such release or asset (also: the repository is private) | `GitHub shows no package of this version, so no copy can be fetched.` | no retry for this version |
+| Digest wrong, not the installed package | `The package on GitHub is not the one installed here, so no copy was saved.` | deletes the download; no retry for this version |
 | Not enough space | `Not enough free space to save a copy (%1 MB needed).` | nothing |
 | `rpm` refuses (dependency, conflict) | `That did not work: the package could not be installed on this Sailfish version.` | state unchanged; add-on shown as not fitting |
+| `rpm` finds the database locked by another installation | `Not now: the phone is installing something else. Try again in a minute.` | nothing was changed; the add-on is not marked as not fitting |
 | A repair command fails or the check still fails | `That did not work: it does not fit this Sailfish version.` | remembers "unfit for <version>" until the fingerprint or the add-on's version changes |
-| A command hangs | `That did not work: a step took too long.` | kills the command's process group after its limit (never `rpm` in the middle of a transaction) |
+| A service does not start | `That did not work: its background service does not start.` | not marked as not fitting |
+| The check after a repair cannot run | `It was done, but whether it works could not be checked.` | a step that is left is still shown |
+| A command hangs | `That did not work: a step took too long.` | ends the command's process group after its limit (asks first, kills after 10 s) (never `rpm` in the middle of a transaction) |
 | Switch off fails halfway | `That did not work: it is partly switched off.` and both buttons `Switch off` and `Switch on` | records which steps ran; either button completes one direction |
 | A switched-off add-on is active again | line `Switched on again by an update`, button `Switch off again` | nothing by itself |
-| Session bus, sound state or call state cannot be read | `Not now: I cannot tell whether sound is in use.` for anything that touches sound | treats "unknown" as busy for those; other actions go on |
-| Home screen or sound unit cannot be found | no restart button; `Restart the phone's home screen from Settings > Utilities.` (only if that entry exists; else no hint) | - |
+| Call state cannot be read | `Not now: I cannot tell whether a call is active.` for every change and both restarts (7.3) | treats "unknown" like a call |
+| Package manager cannot be asked | `Not now: the phone is installing something else. Try again in a minute.` for every change | treats "unknown" as installing |
+| Sound state cannot be read | `Not now: I cannot tell whether sound is in use.` for anything that touches sound | treats "unknown" as busy for those; other actions go on |
+| Home screen or sound unit cannot be found | no restart button; `It cannot be restarted from here.` `Restart the phone's home screen from Settings > Utilities.` (only if that entry exists) and the button `I have done it` | the step can be dismissed |
 | Description invalid | `Its description could not be used: %1` | generic checks only |
+| The state file is lost | an add-on whose units are all off, or that still has files aside, is shown as (partly) switched off, with `Switch on` | units are put back as enabled and running |
 | Helper crashes mid-job | at next open: `The last repair was interrupted` | recovery as in section 10 |
 | Store folder unsafe | line above the list: `Saved packages are not available (%1).` | no installs from the store |
 
 ## 12. What cannot be promised as approved (stated openly)
 
-1. **Switch off** keeps the package installed and undoes what it does. Jolla's files are back where the add-on has an undo of its own; passive files of the package stay on the phone; the equalizer's module stays loaded, unused, until the sound service next starts; the keyboard cannot be switched off from here. A later update of the system or of the add-on can switch it on again; the doctor reports that and waits for a tap.
+1. **Switch off** keeps the package installed and undoes what it does. Jolla's files are back where the add-on has an undo of its own; passive files of the package stay on the phone; the equalizer's module stays loaded, unused, also after the sound service next starts, and its changes for app calls stay; the keyboard cannot be switched off from here. A later update of the system or of the add-on can switch it on again; the doctor reports that and waits for a tap.
 2. **Saved copies** exist only where a copy can be had: public release assets identical to what is installed, or a file put on the phone by hand. For private add-ons and test builds there is no automatic copy. "Previous" starts to exist the first time a version changes after the doctor was installed.
 3. **After a system update** means: about two minutes after the phone was unlocked and the home screen is up. A home screen that never comes up is the top bar guard's business, not the doctor's.
 4. **Top bar:** a repair shows after the home screen restarts, and whether the bar fits a new home screen can turn out only at the next phone start (its guard then takes it out). The doctor reports that at the next check.

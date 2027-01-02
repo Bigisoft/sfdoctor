@@ -1,0 +1,19 @@
+#!/bin/sh
+# Puts one marked line into a file of another package and takes it out again,
+# the way the real add-ons do it. For the package test only.
+T=/usr/share/sfdoctor-dummy-target/page.conf
+MARK='# sfdoctor-dummy'
+[ ! -e /run/sfdoctor-dummy-slow ] || sleep 5
+case "${1:-apply}" in
+check)
+    grep -qxF "$MARK" "$T" ;;
+apply)
+    grep -qxF "$MARK" "$T" && exit 0
+    grep -qx 'anchor' "$T" || { echo "this version is not supported"; exit 1; }
+    awk -v m="$MARK" '{ print } $0 == "anchor" { print m }' "$T" > "$T.new" && chmod 644 "$T.new" && mv "$T.new" "$T" ;;
+restore)
+    grep -qxF "$MARK" "$T" || exit 0
+    awk -v m="$MARK" '$0 != m' "$T" > "$T.new" && chmod 644 "$T.new" && mv "$T.new" "$T" ;;
+*)
+    echo "usage: dummy-apply apply|restore|check"; exit 2 ;;
+esac

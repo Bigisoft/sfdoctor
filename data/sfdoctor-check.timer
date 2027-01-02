@@ -1,0 +1,9 @@
+[Unit]
+Description=One look at the add-ons after the start of the session
+
+[Timer]
+Unit=sfdoctor-check.service
+OnActiveSec=2min
+
+[Install]
+WantedBy=post-user-session.target

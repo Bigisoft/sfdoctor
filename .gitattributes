@@ -1,0 +1,7 @@
+* text=auto eol=lf
+*.png binary
+*.rpm binary
+*.sh text eol=lf
+test/dummy/* text eol=lf
+helper/testdata/** text eol=lf
+helper/testdata/rpm/*.rpm binary

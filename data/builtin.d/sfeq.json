@@ -1,0 +1,17 @@
+{
+  "format": 1,
+  "package": "sfeq",
+  "off": {
+    "run": [["/usr/libexec/sfeq/sfeq-session", "stop"]],
+    "after": "",
+    "busy": ["recording", "playback", "bluetooth_audio"],
+    "hint": "Sound then plays without it. What it changes for app calls stays until you remove it. Your settings stay."
+  },
+  "on": {
+    "run": [["/usr/libexec/sfeq/sfeq-session", "start"]],
+    "after": "",
+    "busy": ["recording", "playback", "bluetooth_audio"]
+  },
+  "reinstall": { "after": "", "busy": ["recording", "playback", "bluetooth_audio"] },
+  "follows": "sound"
+}

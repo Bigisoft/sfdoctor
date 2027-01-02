@@ -1,0 +1,6 @@
+{
+  "format": 1,
+  "package": "sftorch",
+  "off": { "run": [["/usr/bin/sftorch", "restore"]], "after": "" },
+  "on": { "run": [], "after": "" }
+}

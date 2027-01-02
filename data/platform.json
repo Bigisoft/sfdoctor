@@ -1,0 +1,37 @@
+{
+  "home_bus_name": "org.nemomobile.lipstick",
+  "sound_socket": "pulse/native",
+  "sound_followers": ["appsupportaudio-spawn.service"],
+  "update_marker": "/tmp/os-update-running",
+  "os_release": "/etc/os-release",
+  "call": {
+    "bus": "com.nokia.mce",
+    "path": "/com/nokia/mce/request",
+    "method": "com.nokia.mce.request.get_call_state",
+    "idle": "none"
+  },
+  "package_manager": {
+    "bus": "org.freedesktop.PackageKit",
+    "path": "/org/freedesktop/PackageKit",
+    "method": "org.freedesktop.PackageKit.GetTransactionList"
+  },
+  "bluetooth": {
+    "bus": "org.bluez",
+    "path": "/",
+    "method": "org.freedesktop.DBus.ObjectManager.GetManagedObjects",
+    "audio_interface": "org.bluez.MediaTransport1"
+  },
+  "network": {
+    "bus": "net.connman",
+    "path": "/",
+    "method": "net.connman.Manager.GetServices",
+    "free_type": "wifi",
+    "up_states": ["online", "ready"]
+  },
+  "download_hosts": [
+    "github.com",
+    "objects.githubusercontent.com",
+    "release-assets.githubusercontent.com"
+  ],
+  "utilities_entry": "/usr/share/jolla-settings/entries/utilities.json"
+}
